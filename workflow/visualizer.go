@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"fmt"
+
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 )
 
 type Visualizer struct{}
@@ -15,7 +17,7 @@ func (v *Visualizer) RenderGraph(def *WorkflowDefinition) string {
 	output += "======================================\n\n"
 
 	visited := make(map[string]bool)
-	output += v.renderStep(def.Definition.Steps, def.Definition.Start, 0, visited)
+	output += v.renderStep(def.Steps, def.Start, 0, visited)
 
 	return output
 }
@@ -40,19 +42,19 @@ func (v *Visualizer) renderStep(
 	// Use different symbols for different step types
 	var stepSymbol string
 	switch step.Type {
-	case StepTypeHuman:
+	case StepTypeCodes.HUMAN:
 		stepSymbol = "👤" // Human step requires user confirmation
-	case StepTypeTask:
+	case StepTypeCodes.TASK:
 		stepSymbol = "⚙" // Task step
-	case StepTypeFork:
+	case StepTypeCodes.FORK:
 		stepSymbol = "🔀" // Fork step
-	case StepTypeJoin:
+	case StepTypeCodes.JOIN:
 		stepSymbol = "🔗" // Join step
-	case StepTypeCondition:
+	case StepTypeCodes.CONDITION:
 		stepSymbol = "❓" // Condition step
-	case StepTypeSavePoint:
+	case StepTypeCodes.SAVE_POINT:
 		stepSymbol = "💾" // Save point step
-	case StepTypeParallel:
+	case StepTypeCodes.PARALLEL:
 		stepSymbol = "∥" // Parallel step
 	default:
 		stepSymbol = "→" // Default arrow
@@ -65,7 +67,7 @@ func (v *Visualizer) renderStep(
 	}
 
 	// Add special note for human steps
-	if step.Type == StepTypeHuman {
+	if step.Type == StepTypeCodes.HUMAN {
 		output += fmt.Sprintf("%s  👥 requires human confirmation\n", v.indent(indent))
 	}
 
@@ -97,30 +99,30 @@ func (v *Visualizer) renderStep(
 	return output
 }
 
-func (v *Visualizer) RenderInstanceStatus(instance *WorkflowInstance, steps []WorkflowStep) string {
+func (v *Visualizer) RenderInstanceStatus(instance *WorkflowInstance, steps []WorkflowStepInstance) string {
 	output := fmt.Sprintf("Workflow Instance: %d\n", instance.ID)
 	output += fmt.Sprintf("Status: %s\n", instance.Status)
-	output += fmt.Sprintf("Workflow: %s\n", instance.WorkflowID)
+	output += fmt.Sprintf("Workflow: %s\n", instance.Id)
 	output += "======================================\n\n"
 
 	// Group steps by status
-	statusGroups := make(map[StepStatus][]WorkflowStep)
+	statusGroups := make(map[StepStatusCode][]WorkflowStepInstance)
 	for _, step := range steps {
 		statusGroups[step.Status] = append(statusGroups[step.Status], step)
 	}
 
 	// Render steps by status
-	statusOrder := []StepStatus{
-		StepStatusCompleted,
-		StepStatusConfirmed,
-		StepStatusRunning,
-		StepStatusWaitingDecision,
-		StepStatusPending,
-		StepStatusFailed,
-		StepStatusRejected,
-		StepStatusSkipped,
-		StepStatusRolledBack,
-		StepStatusCompensation,
+	statusOrder := []StepStatusCode{
+		StepStatusCodes.COMPLETED,
+		StepStatusCodes.CONFIRMED,
+		StepStatusCodes.RUNNING,
+		StepStatusCodes.WAITING,
+		StepStatusCodes.PENDING,
+		StepStatusCodes.FAILED,
+		StepStatusCodes.REJECTED,
+		StepStatusCodes.SKIPPED,
+		StepStatusCodes.ROLLED_BACK,
+		StepStatusCodes.COMPENSATION,
 	}
 
 	for _, status := range statusOrder {
@@ -133,13 +135,13 @@ func (v *Visualizer) RenderInstanceStatus(instance *WorkflowInstance, steps []Wo
 				output += fmt.Sprintf("  %s %s", stepSymbol, step.StepName)
 
 				// Add special indicators for human steps
-				if step.StepType == StepTypeHuman {
+				if step.StepType == StepTypeCodes.HUMAN {
 					switch step.Status {
-					case StepStatusWaitingDecision:
+					case StepStatusCodes.WAITING:
 						output += " ⏳ waiting for human decision"
-					case StepStatusConfirmed:
+					case StepStatusCodes.CONFIRMED:
 						output += " ✅ confirmed by human"
-					case StepStatusRejected:
+					case StepStatusCodes.REJECTED:
 						output += " ❌ rejected by human"
 					}
 				}
@@ -153,48 +155,48 @@ func (v *Visualizer) RenderInstanceStatus(instance *WorkflowInstance, steps []Wo
 	return output
 }
 
-func (v *Visualizer) getStatusSymbol(status StepStatus) string {
+func (v *Visualizer) getStatusSymbol(status StepStatusCode) string {
 	switch status {
-	case StepStatusCompleted:
+	case StepStatusCodes.COMPLETED:
 		return "✅"
-	case StepStatusConfirmed:
+	case StepStatusCodes.CONFIRMED:
 		return "✅"
-	case StepStatusRunning:
+	case StepStatusCodes.RUNNING:
 		return "🔄"
-	case StepStatusWaitingDecision:
+	case StepStatusCodes.WAITING:
 		return "⏳"
-	case StepStatusPending:
+	case StepStatusCodes.PENDING:
 		return "⏸"
-	case StepStatusFailed:
+	case StepStatusCodes.FAILED:
 		return "❌"
-	case StepStatusRejected:
+	case StepStatusCodes.REJECTED:
 		return "❌"
-	case StepStatusSkipped:
+	case StepStatusCodes.SKIPPED:
 		return "⏭"
-	case StepStatusRolledBack:
+	case StepStatusCodes.ROLLED_BACK:
 		return "↩"
-	case StepStatusCompensation:
+	case StepStatusCodes.COMPENSATION:
 		return "🔄"
 	default:
 		return "❓"
 	}
 }
 
-func (v *Visualizer) getStepSymbol(stepType StepType) string {
+func (v *Visualizer) getStepSymbol(stepType StepTypeCode) string {
 	switch stepType {
-	case StepTypeHuman:
+	case StepTypeCodes.HUMAN:
 		return "👤"
-	case StepTypeTask:
+	case StepTypeCodes.TASK:
 		return "⚙"
-	case StepTypeFork:
+	case StepTypeCodes.FORK:
 		return "🔀"
-	case StepTypeJoin:
+	case StepTypeCodes.JOIN:
 		return "🔗"
-	case StepTypeCondition:
+	case StepTypeCodes.CONDITION:
 		return "❓"
-	case StepTypeSavePoint:
+	case StepTypeCodes.SAVE_POINT:
 		return "💾"
-	case StepTypeParallel:
+	case StepTypeCodes.PARALLEL:
 		return "∥"
 	default:
 		return "→"

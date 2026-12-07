@@ -8,7 +8,7 @@ import (
 var _ StepContext = (*executionContext)(nil)
 
 type executionContext struct {
-	instanceID     int64
+	instanceId     string
 	stepName       string
 	idempotencyKey string
 	retryCount     int
@@ -16,8 +16,8 @@ type executionContext struct {
 	mu             sync.RWMutex
 }
 
-func (c *executionContext) InstanceID() int64 {
-	return c.instanceID
+func (c *executionContext) InstanceId() string {
+	return c.instanceId
 }
 
 func (c *executionContext) StepName() string {

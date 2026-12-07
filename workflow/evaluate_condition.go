@@ -18,6 +18,7 @@ var (
 	templateMutex sync.RWMutex
 )
 
+// Evaluate provided condition
 func evaluateCondition(expr string, stepCtx StepContext) (bool, error) {
 	// Cache compiled templates for better performance and thread safety
 	templateMutex.RLock()

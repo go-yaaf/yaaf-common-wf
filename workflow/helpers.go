@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 )
 
 type JSONHandler struct {
@@ -89,18 +91,18 @@ func (h *TypedHandler[IN, OUT]) Execute(
 
 // === CalculateRetryDelay ===
 
-func CalculateRetryDelay(strategy RetryStrategy, baseDelay time.Duration, retryAttempt int) time.Duration {
+func CalculateRetryDelay(strategy RetryStrategyCode, baseDelay time.Duration, retryAttempt int) time.Duration {
 	switch strategy {
-	case RetryStrategyExponential:
+	case RetryStrategyCodes.EXPONENTIAL:
 		// Exponential backoff: baseDelay * 2^retryAttempt
 		multiplier := math.Pow(2, float64(retryAttempt))
 		return time.Duration(float64(baseDelay) * multiplier)
 
-	case RetryStrategyLinear:
+	case RetryStrategyCodes.LINEAR:
 		// Linear backoff: baseDelay * retryAttempt
 		return baseDelay * time.Duration(retryAttempt)
 
-	case RetryStrategyFixed:
+	case RetryStrategyCodes.FIXED:
 		fallthrough
 	default:
 		// Fixed delay: always use baseDelay

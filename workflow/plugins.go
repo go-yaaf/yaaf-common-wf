@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 )
 
 // Plugin represents a lifecycle hook system for workflows
@@ -14,31 +16,31 @@ type Plugin interface {
 	Name() string
 
 	// Priority determines execution order (higher = earlier)
-	Priority() Priority
+	Priority() PriorityCode
 
 	// Lifecycle hooks
 	OnWorkflowStart(ctx context.Context, instance *WorkflowInstance) error
 	OnWorkflowComplete(ctx context.Context, instance *WorkflowInstance) error
 	OnWorkflowFailed(ctx context.Context, instance *WorkflowInstance) error
-	OnStepStart(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep) error
-	OnStepComplete(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep) error
-	OnStepFailed(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep, err error) error
+	OnStepStart(ctx context.Context, instance *WorkflowInstance, step *StepDefinition) error
+	OnStepComplete(ctx context.Context, instance *WorkflowInstance, step *StepDefinition) error
+	OnStepFailed(ctx context.Context, instance *WorkflowInstance, step *StepDefinition, err error) error
 	OnRollbackStepChain(ctx context.Context, instanceID int64, stepName string, depth int) error
 }
 
 // BasePlugin provides default no-op implementations
 type BasePlugin struct {
 	name     string
-	priority Priority
+	priority PriorityCode
 }
 
-func NewBasePlugin(name string, priority Priority) BasePlugin {
+func NewBasePlugin(name string, priority PriorityCode) BasePlugin {
 	return BasePlugin{name: name, priority: priority}
 }
 
 func (p BasePlugin) Name() string { return p.name }
 
-func (p BasePlugin) Priority() Priority { return p.priority }
+func (p BasePlugin) Priority() PriorityCode { return p.priority }
 
 func (p BasePlugin) OnWorkflowStart(context.Context, *WorkflowInstance) error {
 	return nil
@@ -52,13 +54,15 @@ func (p BasePlugin) OnWorkflowFailed(context.Context, *WorkflowInstance) error {
 	return nil
 }
 
-func (p BasePlugin) OnStepStart(context.Context, *WorkflowInstance, *WorkflowStep) error { return nil }
-
-func (p BasePlugin) OnStepComplete(context.Context, *WorkflowInstance, *WorkflowStep) error {
+func (p BasePlugin) OnStepStart(context.Context, *WorkflowInstance, *StepDefinition) error {
 	return nil
 }
 
-func (p BasePlugin) OnStepFailed(context.Context, *WorkflowInstance, *WorkflowStep, error) error {
+func (p BasePlugin) OnStepComplete(context.Context, *WorkflowInstance, *StepDefinition) error {
+	return nil
+}
+
+func (p BasePlugin) OnStepFailed(context.Context, *WorkflowInstance, *StepDefinition, error) error {
 	return nil
 }
 
@@ -128,7 +132,7 @@ func (pm *PluginManager) ExecuteWorkflowFailed(ctx context.Context, instance *Wo
 	return nil
 }
 
-func (pm *PluginManager) ExecuteStepStart(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep) error {
+func (pm *PluginManager) ExecuteStepStart(ctx context.Context, instance *WorkflowInstance, step *StepDefinition) error {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
@@ -141,7 +145,7 @@ func (pm *PluginManager) ExecuteStepStart(ctx context.Context, instance *Workflo
 	return nil
 }
 
-func (pm *PluginManager) ExecuteStepComplete(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep) error {
+func (pm *PluginManager) ExecuteStepComplete(ctx context.Context, instance *WorkflowInstance, step *StepDefinition) error {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 
@@ -154,7 +158,7 @@ func (pm *PluginManager) ExecuteStepComplete(ctx context.Context, instance *Work
 	return nil
 }
 
-func (pm *PluginManager) ExecuteStepFailed(ctx context.Context, instance *WorkflowInstance, step *WorkflowStep, err error) error {
+func (pm *PluginManager) ExecuteStepFailed(ctx context.Context, instance *WorkflowInstance, step *StepDefinition, err error) error {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 

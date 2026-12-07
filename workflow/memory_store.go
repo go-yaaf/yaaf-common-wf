@@ -8,7 +8,10 @@ import (
 	"sync"
 	"time"
 
+	. "github.com/go-yaaf/yaaf-common/entity"
 	"github.com/google/uuid"
+
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 )
 
 var _ Store = (*MemoryStore)(nil)
@@ -16,23 +19,23 @@ var _ Store = (*MemoryStore)(nil)
 type MemoryStore struct {
 	mu                  sync.RWMutex
 	definitions         map[string]*WorkflowDefinition
-	instances           map[int64]*WorkflowInstance
-	steps               map[int64]*WorkflowStep
-	stepsByInstance     map[int64][]int64
-	queue               map[int64]*QueueItem
+	instances           map[string]*WorkflowInstance
+	steps               map[string]*WorkflowStepInstance
+	stepsByInstance     map[string][]string
+	queue               map[string]*WorkflowQueueItem
 	events              []*WorkflowEvent
-	eventsByInstance    map[int64][]int64
-	joinStates          map[string]*JoinState
-	cancelRequests      map[int64]*WorkflowCancelRequest
-	humanDecisions      map[int64]*HumanDecisionRecord
-	deadLetters         map[int64]*DeadLetterRecord
-	nextInstanceID      int64
-	nextStepID          int64
-	nextQueueID         int64
-	nextEventID         int64
-	nextCancelRequestID int64
-	nextHumanDecisionID int64
-	nextDeadLetterID    int64
+	eventsByInstance    map[string][]string
+	joinStates          map[string]*WorkflowJoinState
+	cancelRequests      map[string]*WorkflowCancelRequest
+	humanDecisions      map[string]*WorkflowDecisionRecord
+	deadLetters         map[string]*WorkflowDeadLetterRecord
+	nextInstanceId      string
+	nextStepId          string
+	nextQueueId         string
+	nextEventId         string
+	nextCancelRequestId string
+	nextHumanDecisionId string
+	nextDeadLetterId    string
 	agingEnabled        bool
 	agingRate           float64
 }
@@ -40,23 +43,23 @@ type MemoryStore struct {
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		definitions:         make(map[string]*WorkflowDefinition),
-		instances:           make(map[int64]*WorkflowInstance),
-		steps:               make(map[int64]*WorkflowStep),
-		stepsByInstance:     make(map[int64][]int64),
-		queue:               make(map[int64]*QueueItem),
+		instances:           make(map[string]*WorkflowInstance),
+		steps:               make(map[string]*WorkflowStepInstance),
+		stepsByInstance:     make(map[string][]string),
+		queue:               make(map[string]*WorkflowQueueItem),
 		events:              make([]*WorkflowEvent, 0),
-		eventsByInstance:    make(map[int64][]int64),
-		joinStates:          make(map[string]*JoinState),
-		cancelRequests:      make(map[int64]*WorkflowCancelRequest),
-		humanDecisions:      make(map[int64]*HumanDecisionRecord),
-		deadLetters:         make(map[int64]*DeadLetterRecord),
-		nextInstanceID:      1,
-		nextStepID:          1,
-		nextQueueID:         1,
-		nextEventID:         1,
-		nextCancelRequestID: 1,
-		nextHumanDecisionID: 1,
-		nextDeadLetterID:    1,
+		eventsByInstance:    make(map[string][]string),
+		joinStates:          make(map[string]*WorkflowJoinState),
+		cancelRequests:      make(map[string]*WorkflowCancelRequest),
+		humanDecisions:      make(map[string]*WorkflowDecisionRecord),
+		deadLetters:         make(map[string]*WorkflowDeadLetterRecord),
+		nextInstanceId:      "",
+		nextStepId:          "",
+		nextQueueId:         "",
+		nextEventId:         "",
+		nextCancelRequestId: "",
+		nextHumanDecisionId: "",
+		nextDeadLetterId:    "",
 		agingEnabled:        true,
 		agingRate:           0.5,
 	}
@@ -78,17 +81,17 @@ func (s *MemoryStore) SaveWorkflowDefinition(ctx context.Context, def *WorkflowD
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if existing, exists := s.definitions[def.ID]; exists && existing != nil {
-		def.ID = existing.ID
-		def.CreatedAt = existing.CreatedAt
+	if existing, exists := s.definitions[def.Id]; exists && existing != nil {
+		def.Id = existing.Id
+		def.CreatedOn = existing.CreatedOn
 	} else {
-		if def.ID == "" {
-			def.ID = uuid.NewString()
+		if def.Id == "" {
+			def.Id = uuid.NewString()
 		}
-		def.CreatedAt = time.Now()
+		def.CreatedOn = Now()
 	}
 
-	s.definitions[def.ID] = def
+	s.definitions[def.Id] = def
 
 	return nil
 }
@@ -107,26 +110,20 @@ func (s *MemoryStore) GetWorkflowDefinition(ctx context.Context, id string) (*Wo
 
 func (s *MemoryStore) CreateInstance(
 	ctx context.Context,
-	workflowID string,
-	input json.RawMessage,
+	workflowId string,
+	input Json,
 ) (*WorkflowInstance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
-	instance := &WorkflowInstance{
-		ID:         s.nextInstanceID,
-		WorkflowID: workflowID,
-		Status:     StatusPending,
-		Input:      input,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
+	instance := NewWorkflowInstance()
+	instance.(*WorkflowInstance).Id = s.nextInstanceId
+	instance.(*WorkflowInstance).WorkflowId = workflowId
+	instance.(*WorkflowInstance).Status = WorkflowStatusCodes.PENDING
+	instance.(*WorkflowInstance).Input = input
 
-	s.instances[instance.ID] = instance
-	s.nextInstanceID++
-
-	return instance, nil
+	s.instances[instance.ID()] = instance.(*WorkflowInstance)
+	return instance.(*WorkflowInstance), nil
 }
 
 func (s *MemoryStore) UpdateInstanceStatus(

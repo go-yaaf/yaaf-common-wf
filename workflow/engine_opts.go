@@ -6,6 +6,7 @@ import (
 
 type EngineOption func(engine *Engine)
 
+// WithEngineCancelInterval sets the cancel interval.
 func WithEngineCancelInterval(interval time.Duration) EngineOption {
 	return func(engine *Engine) {
 		engine.cancelWorkerInterval = interval

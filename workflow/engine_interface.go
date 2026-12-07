@@ -3,25 +3,27 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 )
 
 type IEngine interface {
 	MakeHumanDecision(
 		ctx context.Context,
-		stepID int64,
+		stepId string,
 		decidedBy string,
-		decision HumanDecision,
+		decision HumanDecisionCode,
 		comment *string,
 	) error
 	CancelWorkflow(
 		ctx context.Context,
-		instanceID int64,
+		instanceId string,
 		requestedBy string,
 		reason string,
 	) error
 	AbortWorkflow(
 		ctx context.Context,
-		instanceID int64,
+		instanceId string,
 		requestedBy string,
 		reason string,
 	) error
@@ -29,7 +31,7 @@ type IEngine interface {
 	// If newInput is provided, it will override step input before enqueueing.
 	RequeueFromDLQ(
 		ctx context.Context,
-		dlqID int64,
+		dlqId string,
 		newInput *json.RawMessage,
 	) error
 }

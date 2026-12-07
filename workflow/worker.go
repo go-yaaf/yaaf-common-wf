@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	_ "github.com/go-yaaf/yaaf-common/logger"
 )
 
 type Worker struct {
@@ -36,11 +38,9 @@ func (w *Worker) Start(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			log.Printf("Workflow worker %s stopping: context cancelled", w.workerID)
-
 			return
 		case <-w.stopCh:
 			log.Printf("Workflow worker %s stopping: stop signal received", w.workerID)
-
 			return
 		case <-ticker.C:
 			if _, err := w.processNext(ctx); err != nil {

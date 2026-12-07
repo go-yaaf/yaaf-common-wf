@@ -27,4 +27,13 @@ func NewWorkflowJoinState() Entity {
 	return &WorkflowJoinState{BaseEntityEx: BaseEntityEx{CreatedOn: Now(), UpdatedOn: Now(), Id: GUID(), Props: make(Json)}}
 }
 
+func (a *WorkflowJoinState) SetJoinIsReady() {
+	if a.JoinAny {
+		a.Ready = len(a.Completed) > 0 || len(a.Failed) > 0
+	} else {
+		totalProcessed := len(a.Completed) + len(a.Failed)
+		a.Ready = totalProcessed >= len(a.WaitingFor)
+	}
+}
+
 // endregion

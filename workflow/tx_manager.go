@@ -60,7 +60,6 @@ func (m *TxManagerImpl) run(ctx context.Context, opts pgx.TxOptions, fn func(ctx
 
 	if err := fn(txCtx); err != nil {
 		_ = tx.Rollback(ctx)
-
 		return err
 	}
 

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	. "github.com/go-yaaf/yaaf-common-wf/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -40,7 +41,7 @@ type Engine struct {
 	shutdownMu     sync.RWMutex
 
 	humanDecisionWaitingOnce   sync.Once
-	humanDecisionWaitingEvents chan HumanDecisionWaitingEvent
+	humanDecisionWaitingEvents chan WorkflowDecisionWaitingEvent
 
 	pluginManager *PluginManager
 
@@ -55,7 +56,7 @@ type Engine struct {
 // StartAwaitResult contains the result of StartAwait operation.
 type StartAwaitResult struct {
 	InstanceID int64
-	Status     WorkflowStatus
+	Status     WorkflowStatusCode
 	Output     json.RawMessage
 	Error      *string
 }
@@ -199,7 +200,7 @@ func (engine *Engine) Start(ctx context.Context, workflowID string, input json.R
 			return fmt.Errorf("update status: %w", err)
 		}
 
-		startStep := def.Definition.Start
+		startStep := def.Start
 		if startStep == "" {
 			return errors.New("no start step defined")
 		}
@@ -351,7 +352,7 @@ func (engine *Engine) ExecuteNext(ctx context.Context, workerID string) (empty b
 		removeFromQueue := true
 		defer func() {
 			if removeFromQueue {
-				_ = engine.store.RemoveFromQueue(ctx, item.ID)
+				_ = engine.store.RemoveFromQueue(ctx, item.Id)
 			}
 		}()
 
@@ -505,7 +506,7 @@ func (engine *Engine) MakeHumanDecision(
 	ctx context.Context,
 	stepID int64,
 	decidedBy string,
-	decision HumanDecision,
+	decision HumanDecisionCode,
 	comment *string,
 ) error {
 	return engine.txManager.ReadCommitted(ctx, func(ctx context.Context) error {
@@ -2145,7 +2146,7 @@ func (engine *Engine) enqueueNextSteps(
 		}
 
 		step := &WorkflowStep{
-			InstanceID: instanceID,
+			InstanceId: instanceID,
 			StepName:   nextStepName,
 			StepType:   stepDef.Type,
 			Status:     StepStatusPending,

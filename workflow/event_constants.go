@@ -1,5 +1,7 @@
 package workflow
 
+// List of events
+
 const (
 	// Event types
 	EventWorkflowStarted           = "workflow_started"

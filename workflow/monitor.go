@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	. "github.com/go-yaaf/yaaf-common-wf/model"
+	. "github.com/go-yaaf/yaaf-common/entity"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,17 +74,17 @@ FROM workflows.workflow_stats`
 }
 
 type ActiveWorkflow struct {
-	InstanceID        int64          `json:"instance_id"`
-	WorkflowID        string         `json:"workflow_id"`
-	Status            WorkflowStatus `json:"status"`
-	CreatedAt         time.Time      `json:"created_at"`
-	Duration          time.Duration  `json:"duration"`
-	TotalSteps        int            `json:"total_steps"`
-	CompletedSteps    int            `json:"completed_steps"`
-	FailedSteps       int            `json:"failed_steps"`
-	RunningSteps      int            `json:"running_steps"`
-	CompensationSteps int            `json:"compensation_steps"`
-	RolledBackSteps   int            `json:"rolled_back_steps"`
+	InstanceID        int64              `json:"instanceId"`
+	WorkflowID        string             `json:"workflowId"`
+	Status            WorkflowStatusCode `json:"status"`
+	CreatedOn         Timestamp          `json:"createdOn"`
+	Duration          time.Duration      `json:"duration"`
+	TotalSteps        int                `json:"totalSteps"`
+	CompletedSteps    int                `json:"completedSteps"`
+	FailedSteps       int                `json:"failedSteps"`
+	RunningSteps      int                `json:"runningSteps"`
+	CompensationSteps int                `json:"compensationSteps"`
+	RolledBackSteps   int                `json:"rolled_backSteps"`
 }
 
 func (m *MonitorImpl) GetActiveWorkflows(ctx context.Context) ([]ActiveWorkflow, error) {
@@ -116,7 +118,7 @@ FROM workflows.active_workflows`
 			&wf.InstanceID,
 			&wf.WorkflowID,
 			&wf.Status,
-			&wf.CreatedAt,
+			&wf.CreatedOn,
 			&durationSeconds,
 			&wf.TotalSteps,
 			&wf.CompletedSteps,

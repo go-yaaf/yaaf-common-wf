@@ -13,7 +13,7 @@ type StepHandler interface {
 }
 
 type StepContext interface {
-	InstanceID() int64
+	InstanceId() string
 	StepName() string
 	IdempotencyKey() string
 	RetryCount() int
