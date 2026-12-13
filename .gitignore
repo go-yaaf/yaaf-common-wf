@@ -27,6 +27,7 @@ go.work.sum
 # env file
 .env
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# OS / Editor / IDE
+.DS_Store
+.idea/
+.vscode/

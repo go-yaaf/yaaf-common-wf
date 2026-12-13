@@ -1,6 +1,6 @@
 package model
 
-// WorkflowStatusCode represents the workflow current status
+// WorkflowStatusCode represents the current status of a workflow instance or step execution
 // @Enum
 type WorkflowStatusCode = int
 
@@ -22,42 +22,26 @@ type workflowStatusCode struct {
 	// Failed [4]
 	FAILED WorkflowStatusCode `value:"4"`
 
-	// Rolling back [5]
-	ROLLING_BACK WorkflowStatusCode `value:"5"`
-
-	// Cancelling [6]
-	CANCELLING WorkflowStatusCode `value:"6"`
-
-	// Cancelled [7]
-	CANCELLED WorkflowStatusCode `value:"7"`
-
-	// Aborted [8]
-	ABORTED WorkflowStatusCode `value:"8"`
-
-	// Dead Letter Queue [9]
-	DLQ WorkflowStatusCode `value:"9"`
+	// Canceled [5]
+	CANCELED WorkflowStatusCode `value:"5"`
 
 	IsValid func(int) bool
 	String  func(int) string
 }
 
 var WorkflowStatusCodes = &workflowStatusCode{
-	UNDEFINED:    0, // Undefined [0]
-	PENDING:      1, // Pending [1]
-	RUNNING:      2, // Running [2]
-	COMPLETED:    3, // Completed [3]
-	FAILED:       4, // Failed [4]
-	ROLLING_BACK: 5, // Rolling Back [5]
-	CANCELLING:   6, // Cancelling [6]
-	CANCELLED:    7, // Cancelled [7]
-	ABORTED:      8, // Aborted [8]
-	DLQ:          9, // DLQ [9]
-	IsValid:      isValidWorkflowStatusCodes,
-	String:       stringWorkflowStatusCodes,
+	UNDEFINED: 0, // Undefined [0]
+	PENDING:   1, // Pending [1]
+	RUNNING:   2, // Running [2]
+	COMPLETED: 3, // Completed [3]
+	FAILED:    4, // Failed [4]
+	CANCELED:  5, // Canceled [5]
+	IsValid:   isValidWorkflowStatusCodes,
+	String:    stringWorkflowStatusCodes,
 }
 
 func isValidWorkflowStatusCodes(code int) bool {
-	return code >= 0 && code <= 9
+	return code >= 0 && code <= 5
 }
 
 var workflowStatusCodes = []string{
@@ -66,17 +50,12 @@ var workflowStatusCodes = []string{
 	"RUNNING",
 	"COMPLETED",
 	"FAILED",
-	"ROLLING_BACK",
-	"CANCELLING",
-	"CANCELLED",
-	"ABORTED",
-	"DLQ",
+	"CANCELED",
 }
 
 func stringWorkflowStatusCodes(code int) string {
 	if isValidWorkflowStatusCodes(code) {
 		return workflowStatusCodes[code]
-	} else {
-		return "UNKNOWN"
 	}
+	return "UNKNOWN"
 }

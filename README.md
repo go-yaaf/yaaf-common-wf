@@ -1,52 +1,68 @@
 # yaaf-common-wf
-Go-Yaaf common lightweight workflow library
-# GO-YAAF Workflow Engine
-![Project status](https://img.shields.io/badge/version-1.2-green.svg)
-[![Build](https://github.com/go-yaaf/yaaf-common-postgresql/actions/workflows/build.yml/badge.svg)](https://github.com/go-yaaf/yaaf-common-wf/actions/workflows/build.yml)
-[![Coverage Status](https://coveralls.io/repos/go-yaaf/yaaf-common-postgresql/badge.svg?branch=main&service=github)](https://coveralls.io/github/go-yaaf/yaaf-common-wf?branch=main)
-[![Go Report Card](https://goreportcard.com/badge/github.com/go-yaaf/yaaf-common-postgresql)](https://goreportcard.com/report/github.com/go-yaaf/yaaf-common-wf)
-[![GoDoc](https://godoc.org/github.com/go-yaaf/yaaf-common-postgresql?status.svg)](https://pkg.go.dev/github.com/go-yaaf/yaaf-common-wf)
-![License](https://img.shields.io/dub/l/vibe-d.svg)
 
-## Overview
-`yaaf-common-wf` is a lightweight workflow engine Go library.
-
+Lightweight Go workflow engine library for the [go-yaaf](https://github.com/go-yaaf) ecosystem.
 
 ## Features
 
-*   Connect to PostgresSQL database with a simple connection string.
-*   Full implementation of `yaaf-common` IDatabase and IDatastore interfaces.
-*   CRUD and Bulk operations for entities.
-*   A simple query language to query the database.
-*   DDL operations to create/drop tables and indexes.
-*   Support for Cloud SQL Proxy.
-*   Pub/Sub mechanism to publish entity changes.
+* **Sequential & Parallel (Fork/Join) Execution**: Run steps sequentially or fan out across concurrent branches and join their JSON outputs for the next step.
+* **JSON Input / Output Pipeline**: Each step receives JSON input from the previous step and returns JSON output. Includes `TypedTask[In, Out]` for strongly-typed Go functions and methods.
+* **Programmatic Workflow Builder**: Fluent `NewBuilder` / `Branch` API with built-in structural validation.
+* **JSON Save / Load**: Serialize and deserialize workflow definitions via `ToJSON`, `FromJSON`, `SaveToFile`, and `LoadFromFile`.
+* **Instance Tracking & Structured Logging**: Tracks every `WorkflowInstance` and per-step `StepInstance` (status, input, output, error, timestamps, duration) and logs lifecycle events via `github.com/go-yaaf/yaaf-common/logger`.
+* **yaaf-common Persistence**: Uses `store/yaafdb` backed directly by the host's `yaaf-common/database.IDatabase`.
 
-## Getting Started
-
-### Prerequisites
-
-*   Go 1.25 or higher
-*   Postgres SQL database
-
-### Installation
-
-To add the library to your project, run the following command:
+## Installation
 
 ```bash
-go get -v -t github.com/go-yaaf/yaaf-common-wf
+go get github.com/go-yaaf/yaaf-common-wf
 ```
 
-### Usage
+## Quick Start
+
+```go
+// 1. Host creates and manages the yaaf-common IDatabase (e.g. Postgres or InMemoryDatabase for tests).
+db, err := database.NewInMemoryDatabase()
+if err != nil {
+	log.Fatal(err)
+}
+defer db.Close()
+
+// 2. Wrap the host's IDatabase in yaafdb.Store and initialize DDL (once at startup).
+store, err := yaafdb.NewStore(db)
+if err != nil {
+	log.Fatal(err)
+}
+_ = store.InitDDL()
+
+// 3. Register Go task functions.
+reg := workflow.NewTaskRegistry()
+reg.MustRegister("order.validate", workflow.TypedTask(validateOrder))
+reg.MustRegister("payment.charge", workflow.TypedTask(chargePayment))
+reg.MustRegister("inventory.reserve", workflow.TypedTask(reserveInventory))
+reg.MustRegister("order.notify", workflow.TypedTask(notifyCustomer))
+
+// 4. Build a workflow definition (or load one from JSON).
+def, err := workflow.NewBuilder("order-processing", "Order Processing").
+	Version("1.0").
+	Step("validate", "order.validate").
+	Fork("fulfillment",
+		workflow.Branch("payment", func(b *workflow.BranchBuilder) {
+			b.Step("charge", "payment.charge")
+		}),
+		workflow.Branch("inventory", func(b *workflow.BranchBuilder) {
+			b.Step("reserve", "inventory.reserve")
+		}),
+	).
+	Step("notify", "order.notify").
+	Build()
+
+// 5. Inject the store into the engine and run.
+engine, err := workflow.NewEngine(reg, store)
+inst, err := engine.Run(context.Background(), def, json.RawMessage(`{"order_id":"ORD-1","amount":49.99}`))
+```
+
 ## Running Tests
 
-The tests are integration tests that require a running Postgres SQL instance (some spin
-up a Docker container automatically; others read the connection string from the
-`TEST_DB_URI` environment variable and skip when it is not set).
-
-> Do **not** hardcode credentials in test files — always provide them via `TEST_DB_URI`.
-
 ```bash
-export TEST_DB_URI="postgres://user:password@localhost:5432/test_db"
-go test -v ./...
+go test -v -race ./...
 ```

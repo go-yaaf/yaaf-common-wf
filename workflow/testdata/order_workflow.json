@@ -1,0 +1,52 @@
+{
+  "id": "order-processing",
+  "name": "Order Processing",
+  "version": "1.0",
+  "description": "Validates an order, charges payment and reserves inventory in parallel, then notifies the customer.",
+  "steps": [
+    {
+      "id": "validate",
+      "name": "Validate Order",
+      "type": 1,
+      "task": "order.validate"
+    },
+    {
+      "id": "fulfillment",
+      "type": 2,
+      "failFast": true,
+      "branches": [
+        {
+          "name": "payment",
+          "steps": [
+            {
+              "id": "charge",
+              "type": 1,
+              "task": "payment.charge"
+            },
+            {
+              "id": "receipt",
+              "type": 1,
+              "task": "payment.receipt"
+            }
+          ]
+        },
+        {
+          "name": "inventory",
+          "steps": [
+            {
+              "id": "reserve",
+              "type": 1,
+              "task": "inventory.reserve"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "notify",
+      "name": "Notify Customer",
+      "type": 1,
+      "task": "order.notify"
+    }
+  ]
+}
