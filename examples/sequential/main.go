@@ -18,7 +18,6 @@ type NumberInput struct {
 }
 
 func main() {
-	// The host creates and manages the yaaf-common IDatabase lifecycle.
 	db, err := database.NewInMemoryDatabase()
 	if err != nil {
 		log.Fatal(err)
@@ -43,8 +42,11 @@ func main() {
 
 	def, err := workflow.NewBuilder("sequential-math", "Sequential Math").
 		Version("1.0").
-		Step("double", "math.double").
-		Step("add-ten", "math.addTen").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("double", "math.double").
+		AddTask("add-ten", "math.addTen").
+		AddFinal("end").
+		Chain("start", "double", "add-ten", "end").
 		Build()
 	if err != nil {
 		log.Fatal(err)

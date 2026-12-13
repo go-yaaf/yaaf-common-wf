@@ -47,8 +47,11 @@ func TestEngineSequentialWorkflow(t *testing.T) {
 
 	def, err := workflow.NewBuilder("math-seq", "Sequential Math").
 		Version("1.0").
-		Step("double", "math.double").
-		Step("add-ten", "math.addTen").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("double", "math.double").
+		AddTask("add-ten", "math.addTen").
+		AddFinal("end").
+		Chain("start", "double", "add-ten", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -59,14 +62,15 @@ func TestEngineSequentialWorkflow(t *testing.T) {
 
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
 	assert.JSONEq(t, `{"value":20}`, string(inst.Output))
-	assert.Len(t, inst.Steps, 2)
-	assert.Equal(t, "double", inst.Steps[0].StepId)
-	assert.JSONEq(t, `{"value":10}`, string(inst.Steps[0].Output))
-	assert.Equal(t, "add-ten", inst.Steps[1].StepId)
-	assert.JSONEq(t, `{"value":20}`, string(inst.Steps[1].Output))
+	assert.Len(t, inst.Steps, 4)
+	assert.Equal(t, "start", inst.Steps[0].StepId)
+	assert.Equal(t, "double", inst.Steps[1].StepId)
+	assert.JSONEq(t, `{"value":10}`, string(inst.Steps[1].Output))
+	assert.Equal(t, "add-ten", inst.Steps[2].StepId)
+	assert.JSONEq(t, `{"value":20}`, string(inst.Steps[2].Output))
+	assert.Equal(t, "end", inst.Steps[3].StepId)
 	assert.NotZero(t, inst.CompletedOn)
 
-	// Verify instance is tracked in store
 	stored, err := engine.GetInstance(context.Background(), inst.Id)
 	require.NoError(t, err)
 	assert.Equal(t, inst.Id, stored.Id)
@@ -85,8 +89,8 @@ func TestEngineParallelForkJoin(t *testing.T) {
 		Reserved bool `json:"reserved"`
 	}
 	type fulfillmentJoin struct {
-		Payment   paymentResult   `json:"payment"`
-		Inventory inventoryResult `json:"inventory"`
+		Charge  paymentResult   `json:"charge"`
+		Reserve inventoryResult `json:"reserve"`
 	}
 	type summary struct {
 		Done      bool   `json:"done"`
@@ -107,22 +111,26 @@ func TestEngineParallelForkJoin(t *testing.T) {
 	}))
 	reg.MustRegister("order.notify", workflow.TypedTask(func(_ context.Context, in fulfillmentJoin) (summary, error) {
 		return summary{
-			Done:      in.Inventory.Reserved && in.Payment.ReceiptID != "",
-			ReceiptID: in.Payment.ReceiptID,
+			Done:      in.Reserve.Reserved && in.Charge.ReceiptID != "",
+			ReceiptID: in.Charge.ReceiptID,
 		}, nil
 	}))
 
 	def, err := workflow.NewBuilder("order-flow", "Order Flow").
-		Step("validate", "order.validate").
-		Fork("fulfillment",
-			workflow.Branch("payment", func(b *workflow.BranchBuilder) {
-				b.Step("charge", "payment.charge")
-			}),
-			workflow.Branch("inventory", func(b *workflow.BranchBuilder) {
-				b.Step("reserve", "inventory.reserve")
-			}),
-		).
-		Step("notify", "order.notify").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("validate", "order.validate").
+		AddFork("fulfillment-fork").
+		AddTask("charge", "payment.charge").
+		AddTask("reserve", "inventory.reserve").
+		AddJoin("fulfillment-join").
+		AddTask("notify", "order.notify").
+		AddFinal("end").
+		Chain("start", "validate", "fulfillment-fork").
+		Connect("fulfillment-fork", "charge").
+		Connect("fulfillment-fork", "reserve").
+		Connect("charge", "fulfillment-join").
+		Connect("reserve", "fulfillment-join").
+		Chain("fulfillment-join", "notify", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -132,8 +140,67 @@ func TestEngineParallelForkJoin(t *testing.T) {
 
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
 	assert.JSONEq(t, `{"done":true,"receipt_id":"rcpt-ORD-42"}`, string(inst.Output))
-	// Steps: validate + fulfillment (parallel) + charge + reserve + notify = 5
-	assert.Len(t, inst.Steps, 5)
+	// start + validate + fork + charge + reserve + join + notify + end = 8
+	assert.Len(t, inst.Steps, 8)
+}
+
+func TestEngineConditionalRoutes(t *testing.T) {
+	type order struct {
+		Amount float64 `json:"amount"`
+		Tier   string  `json:"tier"`
+	}
+	type decision struct {
+		Route string `json:"route"`
+	}
+
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister("order.check", workflow.TypedTask(func(_ context.Context, in order) (order, error) {
+		return in, nil
+	}))
+	reg.MustRegister("route.vip", workflow.TypedTask(func(_ context.Context, _ order) (decision, error) {
+		return decision{Route: "vip"}, nil
+	}))
+	reg.MustRegister("route.review", workflow.TypedTask(func(_ context.Context, _ order) (decision, error) {
+		return decision{Route: "review"}, nil
+	}))
+	reg.MustRegister("route.standard", workflow.TypedTask(func(_ context.Context, _ order) (decision, error) {
+		return decision{Route: "standard"}, nil
+	}))
+	reg.MustRegisterCondition("isVIP", workflow.TypedCondition(func(_ context.Context, in order) (bool, error) {
+		return in.Tier == "vip", nil
+	}))
+
+	def, err := workflow.NewBuilder("cond-wf", "Conditional Routing").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("check", "order.check").
+		AddCondition("router").
+		AddTask("vip-path", "route.vip").
+		AddTask("review-path", "route.review").
+		AddTask("standard-path", "route.standard").
+		AddFinal("end").
+		Chain("start", "check", "router").
+		ConnectWhen("router", "vip-path", "isVIP").
+		ConnectWhen("router", "review-path", "amount > 1000").
+		ConnectDefault("router", "standard-path").
+		Connect("vip-path", "end").
+		Connect("review-path", "end").
+		Connect("standard-path", "end").
+		Build()
+	require.NoError(t, err)
+
+	engine := newTestEngine(t, reg)
+
+	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{"amount":50,"tier":"vip"}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"route":"vip"}`, string(inst.Output))
+
+	inst, err = engine.Run(context.Background(), def, json.RawMessage(`{"amount":2500,"tier":"regular"}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"route":"review"}`, string(inst.Output))
+
+	inst, err = engine.Run(context.Background(), def, json.RawMessage(`{"amount":40,"tier":"regular"}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"route":"standard"}`, string(inst.Output))
 }
 
 func TestEngineParallelFailFastAndWaitAll(t *testing.T) {
@@ -160,10 +227,18 @@ func TestEngineParallelFailFastAndWaitAll(t *testing.T) {
 		})
 
 		def, err := workflow.NewBuilder("ff-wf", "Fail Fast").
-			Fork("parallel",
-				workflow.Branch("failing", func(b *workflow.BranchBuilder) { b.Step("s1", "fail.now") }),
-				workflow.Branch("slow", func(b *workflow.BranchBuilder) { b.Step("s2", "slow.sibling") }),
-			).
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddFork("fork").
+			AddTask("s1", "fail.now").
+			AddTask("s2", "slow.sibling").
+			AddJoin("join").
+			AddFinal("end").
+			Connect("start", "fork").
+			Connect("fork", "s1").
+			Connect("fork", "s2").
+			Connect("s1", "join").
+			Connect("s2", "join").
+			Connect("join", "end").
 			Build()
 		require.NoError(t, err)
 
@@ -189,10 +264,18 @@ func TestEngineParallelFailFastAndWaitAll(t *testing.T) {
 		})
 
 		def, err := workflow.NewBuilder("wa-wf", "Wait All").
-			ForkWaitAll("parallel",
-				workflow.Branch("failing", func(b *workflow.BranchBuilder) { b.Step("s1", "fail.now") }),
-				workflow.Branch("ok", func(b *workflow.BranchBuilder) { b.Step("s2", "ok.sibling") }),
-			).
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddForkWaitAll("fork").
+			AddTask("s1", "fail.now").
+			AddTask("s2", "ok.sibling").
+			AddJoin("join").
+			AddFinal("end").
+			Connect("start", "fork").
+			Connect("fork", "s1").
+			Connect("fork", "s2").
+			Connect("s1", "join").
+			Connect("s2", "join").
+			Connect("join", "end").
 			Build()
 		require.NoError(t, err)
 
@@ -215,7 +298,10 @@ func TestEngineAsyncStartAndCancel(t *testing.T) {
 	})
 
 	def, err := workflow.NewBuilder("async-wf", "Async Workflow").
-		Step("wait", "wait.forever").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("wait", "wait.forever").
+		AddFinal("end").
+		Chain("start", "wait", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -240,7 +326,10 @@ func TestEngineRunByIDAndListInstances(t *testing.T) {
 	})
 
 	def, err := workflow.NewBuilder("echo-wf", "Echo").
-		Step("echo", "echo").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("echo", "echo").
+		AddFinal("end").
+		Chain("start", "echo", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -258,4 +347,197 @@ func TestEngineRunByIDAndListInstances(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
+}
+
+func TestEngineWorkflowAndStepConfigVariables(t *testing.T) {
+	type cfgReport struct {
+		DB       string `json:"db"`
+		Timeout  int    `json:"timeout"`
+		ReadOnly bool   `json:"readOnly"`
+	}
+
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister("step.readConfig", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		db, _ := workflow.GetConfigString(ctx, "dbConnectionString")
+		timeout, _ := workflow.GetConfigInt(ctx, "timeoutSec")
+		ro, _ := workflow.GetConfigBool(ctx, "readOnly")
+		return json.Marshal(cfgReport{DB: db, Timeout: timeout, ReadOnly: ro})
+	})
+
+	def, err := workflow.NewBuilder("cfg-wf", "Config Test").
+		Config("dbConnectionString", "postgres://global-host/app").
+		Config("timeoutSec", 30).
+		Config("readOnly", false).
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddFork("fork").
+		AddTask("use-global", "step.readConfig").
+		AddTask("override-db", "step.readConfig",
+			workflow.WithConfig("dbConnectionString", "postgres://replica-host/app"),
+			workflow.WithConfig("readOnly", true),
+		).
+		AddJoin("join").
+		AddFinal("end").
+		Connect("start", "fork").
+		Connect("fork", "use-global").
+		Connect("fork", "override-db").
+		Connect("use-global", "join").
+		Connect("override-db", "join").
+		Connect("join", "end").
+		Build()
+	require.NoError(t, err)
+
+	raw, err := workflow.ToJSON(def)
+	require.NoError(t, err)
+	reloaded, err := workflow.FromJSON(raw)
+	require.NoError(t, err)
+
+	engine := newTestEngine(t, reg)
+	inst, err := engine.Run(context.Background(), reloaded, json.RawMessage(`{}`))
+	require.NoError(t, err)
+
+	var joined map[string]cfgReport
+	require.NoError(t, json.Unmarshal(inst.Output, &joined))
+
+	assert.Equal(t, cfgReport{
+		DB:       "postgres://global-host/app",
+		Timeout:  30,
+		ReadOnly: false,
+	}, joined["use-global"])
+
+	assert.Equal(t, cfgReport{
+		DB:       "postgres://replica-host/app",
+		Timeout:  30,
+		ReadOnly: true,
+	}, joined["override-db"])
+}
+
+func TestEngineGlobalRuntimeContext(t *testing.T) {
+	reg := workflow.NewTaskRegistry()
+
+	reg.MustRegister("init", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		workflow.SetVar(ctx, "traceId", "trace-999")
+		workflow.SetVar(ctx, "needsEscalation", true)
+		return in, nil
+	})
+	reg.MustRegister("branch.a", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		traceID, _ := workflow.GetVarString(ctx, "traceId")
+		workflow.SetVar(ctx, "branchA", "ok:"+traceID)
+		return in, nil
+	})
+	reg.MustRegister("branch.b", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		workflow.SetVar(ctx, "branchBCount", 42)
+		return in, nil
+	})
+	reg.MustRegisterCondition("shouldEscalate", func(ctx context.Context, _ json.RawMessage) (bool, error) {
+		v, _ := workflow.GetVarBool(ctx, "needsEscalation")
+		return v, nil
+	})
+	reg.MustRegister("escalate", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+		a, _ := workflow.GetVarString(ctx, "branchA")
+		b, _ := workflow.GetVarInt(ctx, "branchBCount")
+		workflow.SetVar(ctx, "finalized", true)
+		return json.Marshal(map[string]any{
+			"branchA":      a,
+			"branchBCount": b,
+		})
+	})
+
+	def, err := workflow.NewBuilder("ctx-wf", "Global Context Test").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("init", "init").
+		AddFork("fork").
+		AddTask("a", "branch.a").
+		AddTask("b", "branch.b").
+		AddJoin("join").
+		AddCondition("check").
+		AddTask("escalate", "escalate").
+		AddFinal("end").
+		Chain("start", "init", "fork").
+		Connect("fork", "a").
+		Connect("fork", "b").
+		Connect("a", "join").
+		Connect("b", "join").
+		Connect("join", "check").
+		ConnectWhen("check", "escalate", "shouldEscalate").
+		ConnectDefault("check", "end").
+		Connect("escalate", "end").
+		Build()
+	require.NoError(t, err)
+
+	engine := newTestEngine(t, reg)
+	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
+	require.NoError(t, err)
+
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+	assert.JSONEq(t, `{"branchA":"ok:trace-999","branchBCount":42}`, string(inst.Output))
+
+	stored, err := engine.GetInstance(context.Background(), inst.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "trace-999", stored.Context["traceId"])
+	assert.Equal(t, "ok:trace-999", stored.Context["branchA"])
+	assert.Equal(t, true, stored.Context["finalized"])
+}
+
+func TestEngineStepDelayRetryTimeoutAndSetContext(t *testing.T) {
+	t.Run("delay, retry, and setContext succeed", func(t *testing.T) {
+		var attempts atomic.Int32
+		reg := workflow.NewTaskRegistry()
+		reg.MustRegister("flaky", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			if attempts.Add(1) < 3 {
+				return nil, errors.New("transient error")
+			}
+			return json.RawMessage(`{"order":{"id":"ORD-77"}}`), nil
+		})
+
+		def, err := workflow.NewBuilder("step-opts", "Step Options").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddTask("flaky-step", "flaky",
+				workflow.WithDelay(15*time.Millisecond),
+				workflow.WithRetry(3, 10*time.Millisecond),
+				workflow.WithTimeout(2*time.Second),
+				workflow.WithSetContext("orderId", "$.order.id"),
+				workflow.WithSetContext("stage", "done"),
+			).
+			AddFinal("end").
+			Chain("start", "flaky-step", "end").
+			Build()
+		require.NoError(t, err)
+
+		engine := newTestEngine(t, reg)
+		start := time.Now()
+		inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
+		require.NoError(t, err)
+
+		assert.GreaterOrEqual(t, time.Since(start), 30*time.Millisecond)
+		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+		assert.Equal(t, 2, inst.Steps[1].RetryCount)
+		assert.Equal(t, "ORD-77", inst.Context["orderId"])
+		assert.Equal(t, "done", inst.Context["stage"])
+	})
+
+	t.Run("step timeout fails when exceeded", func(t *testing.T) {
+		reg := workflow.NewTaskRegistry()
+		reg.MustRegister("slow", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return json.RawMessage(`{}`), nil
+			}
+		})
+
+		def, err := workflow.NewBuilder("timeout-wf", "Timeout").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddTask("slow-step", "slow", workflow.WithTimeout(25*time.Millisecond)).
+			AddFinal("end").
+			Chain("start", "slow-step", "end").
+			Build()
+		require.NoError(t, err)
+
+		engine := newTestEngine(t, reg)
+		inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
+	})
 }

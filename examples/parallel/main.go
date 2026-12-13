@@ -27,12 +27,11 @@ type InventoryResult struct {
 }
 
 type FulfillmentJoin struct {
-	Payment   PaymentResult   `json:"payment"`
-	Inventory InventoryResult `json:"inventory"`
+	Charge  PaymentResult   `json:"charge"`
+	Reserve InventoryResult `json:"reserve"`
 }
 
 func main() {
-	// The host creates and manages the yaaf-common IDatabase lifecycle.
 	db, err := database.NewInMemoryDatabase()
 	if err != nil {
 		log.Fatal(err)
@@ -51,6 +50,9 @@ func main() {
 	reg.MustRegister("order.validate", workflow.TypedTask(func(_ context.Context, in Order) (Order, error) {
 		return in, nil
 	}))
+	reg.MustRegister("order.review", workflow.TypedTask(func(_ context.Context, in Order) (Order, error) {
+		return in, nil
+	}))
 	reg.MustRegister("payment.charge", workflow.TypedTask(func(_ context.Context, in Order) (PaymentResult, error) {
 		return PaymentResult{ReceiptID: "rcpt-" + in.OrderID}, nil
 	}))
@@ -60,23 +62,34 @@ func main() {
 	reg.MustRegister("order.notify", workflow.TypedTask(func(_ context.Context, in FulfillmentJoin) (map[string]any, error) {
 		return map[string]any{
 			"notified":   true,
-			"receipt_id": in.Payment.ReceiptID,
-			"reserved":   in.Inventory.Reserved,
+			"receipt_id": in.Charge.ReceiptID,
+			"reserved":   in.Reserve.Reserved,
 		}, nil
 	}))
 
 	def, err := workflow.NewBuilder("order-processing", "Order Processing").
 		Version("1.0").
-		Step("validate", "order.validate").
-		Fork("fulfillment",
-			workflow.Branch("payment", func(b *workflow.BranchBuilder) {
-				b.Step("charge", "payment.charge")
-			}),
-			workflow.Branch("inventory", func(b *workflow.BranchBuilder) {
-				b.Step("reserve", "inventory.reserve")
-			}),
-		).
-		Step("notify", "order.notify").
+		// Flat list of independent steps
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("validate", "order.validate").
+		AddCondition("check-amount").
+		AddTask("review", "order.review").
+		AddFork("fulfillment-fork").
+		AddTask("charge", "payment.charge").
+		AddTask("reserve", "inventory.reserve").
+		AddJoin("fulfillment-join").
+		AddTask("notify", "order.notify").
+		AddFinal("end").
+		// Workflow-level wiring
+		Chain("start", "validate", "check-amount").
+		ConnectWhen("check-amount", "review", "amount > 1000").
+		ConnectDefault("check-amount", "fulfillment-fork").
+		Connect("review", "fulfillment-fork").
+		Connect("fulfillment-fork", "charge").
+		Connect("fulfillment-fork", "reserve").
+		Connect("charge", "fulfillment-join").
+		Connect("reserve", "fulfillment-join").
+		Chain("fulfillment-join", "notify", "end").
 		Build()
 	if err != nil {
 		log.Fatal(err)

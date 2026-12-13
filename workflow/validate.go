@@ -7,7 +7,12 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/model"
 )
 
-// ValidateDefinition checks the structural integrity of a WorkflowDefinition.
+// ValidateDefinition checks the structural integrity of a WorkflowDefinition:
+//   - Exactly one INITIAL step and at least one FINAL step
+//   - StartStepId must point to the INITIAL step
+//   - Every step except INITIAL must have at least one incoming transition (INITIAL must have 0)
+//   - Every step except FINAL must have at least one outgoing transition (FINAL must have 0)
+//   - Unambiguous routing on non-FORK steps and acyclic DAG structure
 func ValidateDefinition(d *model.WorkflowDefinition) error {
 	if d == nil {
 		return fmt.Errorf("%w: definition is nil", ErrInvalidDefinition)
@@ -22,8 +27,201 @@ func ValidateDefinition(d *model.WorkflowDefinition) error {
 		return fmt.Errorf("%w: workflow must contain at least one step", ErrInvalidDefinition)
 	}
 
-	seenIDs := make(map[string]struct{})
-	return validateSteps(d.Steps, seenIDs)
+	var (
+		initialStepID string
+		initialCount  int
+		finalCount    int
+	)
+
+	stepsByID := make(map[string]model.StepDefinition, len(d.Steps))
+	for i, step := range d.Steps {
+		if strings.TrimSpace(step.Id) == "" {
+			return fmt.Errorf("%w: step at index %d has empty id", ErrInvalidDefinition, i)
+		}
+		if _, dup := stepsByID[step.Id]; dup {
+			return fmt.Errorf("%w: duplicate step id %q", ErrInvalidDefinition, step.Id)
+		}
+		switch step.Type {
+		case model.StepTypeCodes.TASK:
+			if strings.TrimSpace(step.Task) == "" {
+				return fmt.Errorf("%w: task step %q must specify a task name", ErrInvalidDefinition, step.Id)
+			}
+		case model.StepTypeCodes.INITIAL:
+			initialCount++
+			initialStepID = step.Id
+			if strings.TrimSpace(step.Task) != "" {
+				return fmt.Errorf("%w: initial step %q must not specify a task name", ErrInvalidDefinition, step.Id)
+			}
+			if step.Trigger != model.TriggerTypeCodes.UNDEFINED && !model.TriggerTypeCodes.IsValid(step.Trigger) {
+				return fmt.Errorf("%w: initial step %q has unsupported trigger type %d", ErrInvalidDefinition, step.Id, step.Trigger)
+			}
+		case model.StepTypeCodes.FINAL:
+			finalCount++
+			if strings.TrimSpace(step.Task) != "" {
+				return fmt.Errorf("%w: final step %q must not specify a task name", ErrInvalidDefinition, step.Id)
+			}
+		case model.StepTypeCodes.FORK, model.StepTypeCodes.JOIN, model.StepTypeCodes.CONDITION:
+			if strings.TrimSpace(step.Task) != "" {
+				return fmt.Errorf("%w: control step %q (%s) must not specify a task name",
+					ErrInvalidDefinition, step.Id, model.StepTypeCodes.String(step.Type))
+			}
+		default:
+			return fmt.Errorf("%w: step %q has unsupported type %d (%s)",
+				ErrInvalidDefinition, step.Id, step.Type, model.StepTypeCodes.String(step.Type))
+		}
+		stepsByID[step.Id] = step
+	}
+
+	if initialCount == 0 {
+		return fmt.Errorf("%w: workflow must have exactly one initial step (found 0)", ErrInvalidDefinition)
+	}
+	if initialCount > 1 {
+		return fmt.Errorf("%w: workflow must have exactly one initial step (found %d)", ErrInvalidDefinition, initialCount)
+	}
+	if finalCount == 0 {
+		return fmt.Errorf("%w: workflow must have at least one final step (found 0)", ErrInvalidDefinition)
+	}
+
+	if strings.TrimSpace(d.StartStepId) == "" {
+		return fmt.Errorf("%w: startStepId is required and must match the initial step %q", ErrInvalidDefinition, initialStepID)
+	}
+	if d.StartStepId != initialStepID {
+		return fmt.Errorf("%w: startStepId %q must match the initial step %q", ErrInvalidDefinition, d.StartStepId, initialStepID)
+	}
+
+	outgoing := make(map[string][]model.Transition, len(d.Steps))
+	incoming := make(map[string][]model.Transition, len(d.Steps))
+
+	for i, tr := range d.Transitions {
+		if strings.TrimSpace(tr.From) == "" || strings.TrimSpace(tr.To) == "" {
+			return fmt.Errorf("%w: transition at index %d must specify both from and to", ErrInvalidDefinition, i)
+		}
+		if _, ok := stepsByID[tr.From]; !ok {
+			return fmt.Errorf("%w: transition from unknown step %q", ErrInvalidDefinition, tr.From)
+		}
+		if _, ok := stepsByID[tr.To]; !ok {
+			return fmt.Errorf("%w: transition to unknown step %q", ErrInvalidDefinition, tr.To)
+		}
+		if tr.From == tr.To {
+			return fmt.Errorf("%w: self-loop transition on step %q is not allowed", ErrInvalidDefinition, tr.From)
+		}
+		outgoing[tr.From] = append(outgoing[tr.From], tr)
+		incoming[tr.To] = append(incoming[tr.To], tr)
+	}
+
+	for id, step := range stepsByID {
+		outs := outgoing[id]
+		ins := incoming[id]
+
+		switch step.Type {
+		case model.StepTypeCodes.INITIAL:
+			if len(ins) > 0 {
+				return fmt.Errorf("%w: initial step %q cannot have incoming transitions", ErrInvalidDefinition, id)
+			}
+			if len(outs) == 0 {
+				return fmt.Errorf("%w: initial step %q must have at least one outgoing transition", ErrInvalidDefinition, id)
+			}
+			if err := validateNonForkOutgoing(id, outs); err != nil {
+				return err
+			}
+		case model.StepTypeCodes.FINAL:
+			if len(ins) == 0 {
+				return fmt.Errorf("%w: final step %q must have at least one incoming transition", ErrInvalidDefinition, id)
+			}
+			if len(outs) > 0 {
+				return fmt.Errorf("%w: final step %q cannot have outgoing transitions", ErrInvalidDefinition, id)
+			}
+		case model.StepTypeCodes.FORK:
+			if len(ins) == 0 {
+				return fmt.Errorf("%w: step %q must have at least one incoming transition", ErrInvalidDefinition, id)
+			}
+			if len(outs) == 0 {
+				return fmt.Errorf("%w: fork step %q must have at least one outgoing transition", ErrInvalidDefinition, id)
+			}
+		case model.StepTypeCodes.JOIN, model.StepTypeCodes.CONDITION, model.StepTypeCodes.TASK:
+			if len(ins) == 0 {
+				return fmt.Errorf("%w: step %q must have at least one incoming transition", ErrInvalidDefinition, id)
+			}
+			if len(outs) == 0 {
+				return fmt.Errorf("%w: step %q must have at least one outgoing transition", ErrInvalidDefinition, id)
+			}
+			if err := validateNonForkOutgoing(id, outs); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Ensure the workflow transition graph is acyclic (DAG).
+	if err := detectCycles(stepsByID, outgoing); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func validateNonForkOutgoing(stepID string, outs []model.Transition) error {
+	var (
+		unconditional int
+		defaults      int
+		conditional   int
+	)
+	for _, tr := range outs {
+		hasCond := strings.TrimSpace(tr.Condition) != ""
+		if tr.IsDefault {
+			defaults++
+		} else if hasCond {
+			conditional++
+		} else {
+			unconditional++
+		}
+	}
+	if unconditional > 1 {
+		return fmt.Errorf("%w: step %q has %d unconditional outgoing transitions (use a FORK step for parallel execution or add conditions)",
+			ErrInvalidDefinition, stepID, unconditional)
+	}
+	if defaults > 1 {
+		return fmt.Errorf("%w: step %q has multiple default transitions", ErrInvalidDefinition, stepID)
+	}
+	if unconditional > 0 && conditional > 0 {
+		return fmt.Errorf("%w: step %q mixes unconditional and conditional transitions (mark the fallback with isDefault: true)",
+			ErrInvalidDefinition, stepID)
+	}
+	return nil
+}
+
+func detectCycles(steps map[string]model.StepDefinition, outgoing map[string][]model.Transition) error {
+	const (
+		white = 0 // unvisited
+		gray  = 1 // visiting
+		black = 2 // visited
+	)
+	color := make(map[string]int, len(steps))
+
+	var dfs func(id string) error
+	dfs = func(id string) error {
+		color[id] = gray
+		for _, tr := range outgoing[id] {
+			switch color[tr.To] {
+			case gray:
+				return fmt.Errorf("%w: cycle detected involving step %q -> %q", ErrInvalidDefinition, id, tr.To)
+			case white:
+				if err := dfs(tr.To); err != nil {
+					return err
+				}
+			}
+		}
+		color[id] = black
+		return nil
+	}
+
+	for id := range steps {
+		if color[id] == white {
+			if err := dfs(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ValidateDefinitionTasks validates the workflow structure and verifies that every referenced
@@ -35,67 +233,9 @@ func ValidateDefinitionTasks(d *model.WorkflowDefinition, reg *TaskRegistry) err
 	if reg == nil {
 		return fmt.Errorf("%w: task registry is nil", ErrTaskNotFound)
 	}
-	return validateStepTasks(d.Steps, reg)
-}
-
-func validateSteps(steps []model.StepDefinition, seenIDs map[string]struct{}) error {
-	for i, step := range steps {
-		if strings.TrimSpace(step.Id) == "" {
-			return fmt.Errorf("%w: step at index %d has empty id", ErrInvalidDefinition, i)
-		}
-		if _, exists := seenIDs[step.Id]; exists {
-			return fmt.Errorf("%w: duplicate step id %q", ErrInvalidDefinition, step.Id)
-		}
-		seenIDs[step.Id] = struct{}{}
-
-		switch step.Type {
-		case model.StepTypeCodes.TASK:
-			if strings.TrimSpace(step.Task) == "" {
-				return fmt.Errorf("%w: task step %q must specify a task name", ErrInvalidDefinition, step.Id)
-			}
-			if len(step.Branches) > 0 {
-				return fmt.Errorf("%w: task step %q cannot define branches", ErrInvalidDefinition, step.Id)
-			}
-		case model.StepTypeCodes.PARALLEL:
-			if len(step.Branches) == 0 {
-				return fmt.Errorf("%w: parallel step %q must define at least one branch", ErrInvalidDefinition, step.Id)
-			}
-			branchNames := make(map[string]struct{}, len(step.Branches))
-			for j, br := range step.Branches {
-				if strings.TrimSpace(br.Name) == "" {
-					return fmt.Errorf("%w: parallel step %q has branch at index %d with empty name", ErrInvalidDefinition, step.Id, j)
-				}
-				if _, dup := branchNames[br.Name]; dup {
-					return fmt.Errorf("%w: parallel step %q has duplicate branch name %q", ErrInvalidDefinition, step.Id, br.Name)
-				}
-				branchNames[br.Name] = struct{}{}
-				if len(br.Steps) == 0 {
-					return fmt.Errorf("%w: branch %q in parallel step %q must contain at least one step", ErrInvalidDefinition, br.Name, step.Id)
-				}
-				if err := validateSteps(br.Steps, seenIDs); err != nil {
-					return err
-				}
-			}
-		default:
-			return fmt.Errorf("%w: step %q has unsupported type %d (%s)", ErrInvalidDefinition, step.Id, step.Type, model.StepTypeCodes.String(step.Type))
-		}
-	}
-	return nil
-}
-
-func validateStepTasks(steps []model.StepDefinition, reg *TaskRegistry) error {
-	for _, step := range steps {
-		switch step.Type {
-		case model.StepTypeCodes.TASK:
-			if !reg.Has(step.Task) {
-				return fmt.Errorf("%w: step %q references unknown task %q", ErrTaskNotFound, step.Id, step.Task)
-			}
-		case model.StepTypeCodes.PARALLEL:
-			for _, br := range step.Branches {
-				if err := validateStepTasks(br.Steps, reg); err != nil {
-					return err
-				}
-			}
+	for _, step := range d.Steps {
+		if step.Type == model.StepTypeCodes.TASK && !reg.Has(step.Task) {
+			return fmt.Errorf("%w: step %q references unknown task %q", ErrTaskNotFound, step.Id, step.Task)
 		}
 	}
 	return nil

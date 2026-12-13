@@ -1,0 +1,826 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import {
+  FCanvasComponent,
+  FCreateConnectionEvent,
+  FCreateNodeEvent,
+  FFlowModule,
+  FSelectionChangeEvent,
+  IPoint,
+  PointExtensions,
+} from '@foblex/flow';
+
+import {
+  NodePosition,
+  PaletteItem,
+  STEP_TYPE,
+  StepDefinition,
+  StepTypeCode,
+  TRIGGER_TYPE,
+  Transition,
+  TriggerTypeCode,
+  WORKFLOW_STATUS,
+  WorkflowDefinition,
+  WorkflowInstance,
+  WorkflowStatusCode,
+  statusLabel,
+  stepTypeLabel,
+  triggerTypeLabel,
+} from './models/workflow.models';
+import { WorkflowApiService } from './services/workflow-api.service';
+
+export interface DesignerNode {
+  step: StepDefinition;
+  position: NodePosition;
+}
+
+export interface DesignerEdge {
+  id: string;
+  transition: Transition;
+  index: number;
+}
+
+@Component({
+  selector: 'app-root',
+  imports: [FFlowModule, FormsModule],
+  templateUrl: './app.html',
+  styleUrl: './app.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class App implements OnInit {
+  private readonly api = inject(WorkflowApiService);
+  protected readonly canvas = viewChild(FCanvasComponent);
+
+  protected readonly STEP_TYPE = STEP_TYPE;
+  protected readonly TRIGGER_TYPE = TRIGGER_TYPE;
+  protected readonly WORKFLOW_STATUS = WORKFLOW_STATUS;
+  protected readonly stepTypeLabel = stepTypeLabel;
+  protected readonly triggerTypeLabel = triggerTypeLabel;
+  protected readonly statusLabel = statusLabel;
+
+  // Catalog & workflow list
+  protected readonly workflows = signal<WorkflowDefinition[]>([]);
+  protected readonly availableTasks = signal<string[]>([]);
+  protected readonly paletteQuery = signal<string>('');
+  protected readonly paletteItems = computed<PaletteItem[]>(() => {
+    const lifecycle: PaletteItem[] = [
+      {
+        label: 'Start',
+        type: STEP_TYPE.INITIAL,
+        trigger: TRIGGER_TYPE.MANUAL,
+        category: 'lifecycle',
+        badge: 'START',
+      },
+      {
+        label: 'On Change',
+        type: STEP_TYPE.INITIAL,
+        trigger: TRIGGER_TYPE.ENTITY_CHANGE,
+        category: 'lifecycle',
+        badge: 'START',
+      },
+      {
+        label: 'Time',
+        type: STEP_TYPE.INITIAL,
+        trigger: TRIGGER_TYPE.TIME,
+        category: 'lifecycle',
+        badge: 'START',
+      },
+      { label: 'End', type: STEP_TYPE.FINAL, category: 'lifecycle', badge: 'END' },
+    ];
+    const controls: PaletteItem[] = [
+      { label: 'Fork', type: STEP_TYPE.FORK, category: 'control', badge: 'FORK' },
+      { label: 'Join', type: STEP_TYPE.JOIN, category: 'control', badge: 'JOIN' },
+      { label: 'Condition', type: STEP_TYPE.CONDITION, category: 'control', badge: 'COND' },
+    ];
+    const taskItems: PaletteItem[] = this.availableTasks()
+      .filter((name) => !name.startsWith('demo.'))
+      .map((name) => ({
+        label: this.taskDisplayLabel(name),
+        type: STEP_TYPE.TASK,
+        task: name,
+        category: 'builtin',
+        badge: 'TASK',
+      }));
+    const q = this.paletteQuery().trim().toLowerCase();
+    const all = [...lifecycle, ...controls, ...taskItems];
+    if (!q) return all;
+    return all.filter(
+      (i) => i.label.toLowerCase().includes(q) || i.badge.toLowerCase().includes(q),
+    );
+  });
+
+  protected readonly lifecyclePalette = computed(() =>
+    this.paletteItems().filter((p) => p.category === 'lifecycle'),
+  );
+
+  protected readonly controlPalette = computed(() =>
+    this.paletteItems().filter((p) => p.category === 'control'),
+  );
+  protected readonly builtinPalette = computed(() =>
+    this.paletteItems().filter((p) => p.category === 'builtin'),
+  );
+
+  // Active workflow state
+  protected readonly workflow = signal<WorkflowDefinition>(this.createBlankWorkflow());
+  protected readonly isNewWorkflow = signal<boolean>(true);
+  protected readonly positions = signal<Record<string, NodePosition>>({});
+
+  protected readonly nodes = computed<DesignerNode[]>(() => {
+    const wf = this.workflow();
+    const pos = this.positions();
+    return wf.steps.map((step, idx) => ({
+      step,
+      position: pos[step.id] ?? { x: 80 + idx * 260, y: 140 },
+    }));
+  });
+
+  protected readonly edges = computed<DesignerEdge[]>(() => {
+    const transitions = this.workflow().transitions ?? [];
+    return transitions.map((transition, index) => ({
+      id: `edge-${index}-${transition.from}-${transition.to}`,
+      transition,
+      index,
+    }));
+  });
+
+  // Selection state
+  protected readonly selectedStepId = signal<string | null>(null);
+  protected readonly selectedEdgeIndex = signal<number | null>(null);
+
+  protected readonly selectedStep = computed<StepDefinition | null>(() => {
+    const id = this.selectedStepId();
+    if (!id) return null;
+    return this.workflow().steps.find((s) => s.id === id) ?? null;
+  });
+
+  protected readonly selectedEdge = computed<DesignerEdge | null>(() => {
+    const idx = this.selectedEdgeIndex();
+    if (idx === null) return null;
+    return this.edges()[idx] ?? null;
+  });
+
+  // Raw JSON editor strings for inspector
+  protected readonly wfConfigText = signal<string>('{}');
+  protected readonly stepConfigText = signal<string>('{}');
+  protected readonly stepSetContextText = signal<string>('{}');
+
+  // Toast / status banner
+  protected readonly toast = signal<{ kind: 'ok' | 'err' | 'info'; message: string } | null>(null);
+
+  // Run & Monitor drawer state
+  protected readonly runDrawerOpen = signal<boolean>(false);
+  protected readonly runInputText = signal<string>('{"orderId":"ORD-101","amount":149.99}');
+  protected readonly running = signal<boolean>(false);
+  protected readonly lastInstance = signal<WorkflowInstance | null>(null);
+
+  protected readonly stepStatusMap = computed<Record<string, WorkflowStatusCode>>(() => {
+    const inst = this.lastInstance();
+    if (!inst) return {};
+    const m: Record<string, WorkflowStatusCode> = {};
+    for (const s of inst.steps ?? []) {
+      m[s.stepId] = s.status;
+    }
+    return m;
+  });
+
+  ngOnInit(): void {
+    this.loadCatalogAndWorkflows();
+  }
+
+  private loadCatalogAndWorkflows(): void {
+    this.api.getCatalog().subscribe({
+      next: (cat) => this.availableTasks.set(cat.tasks ?? []),
+      error: () =>
+        this.showToast(
+          'err',
+          'Could not connect to workflow server at http://localhost:8080 — start it with: go run ./examples/server',
+        ),
+    });
+
+    this.api.listWorkflows().subscribe({
+      next: (list) => {
+        this.workflows.set(list);
+        if (list.length > 0) {
+          const preferred = list.find((w) => w.id === 'sample-order') ?? list[0];
+          this.loadWorkflowIntoCanvas(preferred, false);
+        }
+      },
+      error: () => {
+        // Already surfaced via catalog toast
+      },
+    });
+  }
+
+  protected onSelectWorkflow(id: string): void {
+    const found = this.workflows().find((w) => w.id === id);
+    if (found) {
+      this.loadWorkflowIntoCanvas(found, false);
+    }
+  }
+
+  protected newWorkflow(): void {
+    const blank = this.createBlankWorkflow();
+    this.loadWorkflowIntoCanvas(blank, true);
+    this.showToast('info', 'Created new draft workflow. Drag steps from the left palette.');
+  }
+
+  private loadWorkflowIntoCanvas(def: WorkflowDefinition, isNew: boolean): void {
+    const copy: WorkflowDefinition = structuredClone(def);
+    copy.steps = copy.steps ?? [];
+    copy.transitions = copy.transitions ?? [];
+
+    const savedLayout = (copy.props?.['layout'] as Record<string, NodePosition> | undefined) ?? {};
+    const autoLayout = this.computeAutoLayout(copy);
+    const mergedPositions: Record<string, NodePosition> = {};
+    for (const s of copy.steps) {
+      mergedPositions[s.id] = savedLayout[s.id] ?? autoLayout[s.id] ?? { x: 100, y: 120 };
+    }
+
+    this.workflow.set(copy);
+    this.positions.set(mergedPositions);
+    this.isNewWorkflow.set(isNew);
+    this.selectedStepId.set(null);
+    this.selectedEdgeIndex.set(null);
+    this.lastInstance.set(null);
+    this.wfConfigText.set(JSON.stringify(copy.config ?? {}, null, 2));
+
+    if (copy.id === 'sample-math') {
+      this.runInputText.set('{"value": 7}');
+    } else if (copy.id === 'sample-order') {
+      this.runInputText.set('{"orderId": "ORD-101", "amount": 149.99}');
+    } else {
+      this.runInputText.set('{}');
+    }
+
+    setTimeout(() => this.fitToScreen(), 50);
+  }
+
+  // region Foblex Canvas Events -------------------------------------------------------------------
+
+  protected onCreateNode(event: FCreateNodeEvent<PaletteItem>): void {
+    const item = event.data;
+    if (!item) return;
+    const pos: NodePosition = {
+      x: Math.round(event.externalItemRect.x),
+      y: Math.round(event.externalItemRect.y),
+    };
+    this.addStepAtPosition(item, pos);
+  }
+
+  protected onPaletteClick(item: PaletteItem): void {
+    const count = this.workflow().steps.length;
+    this.addStepAtPosition(item, { x: 100 + (count % 4) * 260, y: 100 + Math.floor(count / 4) * 160 });
+  }
+
+  private addStepAtPosition(item: PaletteItem, pos: NodePosition): void {
+    const wf = this.workflow();
+    if (item.type === STEP_TYPE.INITIAL) {
+      const existingInit = wf.steps.find((s) => s.type === STEP_TYPE.INITIAL);
+      if (existingInit) {
+        const nextTrigger = item.trigger ?? TRIGGER_TYPE.MANUAL;
+        const nextCfg = this.defaultTriggerConfig(nextTrigger);
+        this.workflow.update((cur) => ({
+          ...cur,
+          steps: cur.steps.map((s) =>
+            s.id === existingInit.id
+              ? { ...s, name: triggerTypeLabel(nextTrigger), trigger: nextTrigger, config: nextCfg }
+              : s,
+          ),
+        }));
+        this.positions.update((p) => ({ ...p, [existingInit.id]: pos }));
+        this.selectStep(existingInit.id);
+        this.showToast('info', `Updated initial step trigger to "${triggerTypeLabel(nextTrigger)}".`);
+        return;
+      }
+    }
+
+    const baseId =
+      item.type === STEP_TYPE.INITIAL
+        ? 'start'
+        : item.type === STEP_TYPE.FINAL
+          ? 'end'
+          : (item.task ?? stepTypeLabel(item.type).toLowerCase()).replace(/[^a-z0-9]+/gi, '-');
+    let id = baseId;
+    let n = 1;
+    const existing = new Set(wf.steps.map((s) => s.id));
+    while (existing.has(id)) {
+      n++;
+      id = `${baseId}-${n}`;
+    }
+
+    const newStep: StepDefinition = {
+      id,
+      name: item.type === STEP_TYPE.INITIAL ? triggerTypeLabel(item.trigger) : item.label,
+      type: item.type,
+      ...(item.type === STEP_TYPE.INITIAL
+        ? {
+            trigger: item.trigger ?? TRIGGER_TYPE.MANUAL,
+            config: this.defaultTriggerConfig(item.trigger ?? TRIGGER_TYPE.MANUAL),
+          }
+        : {}),
+      ...(item.type === STEP_TYPE.TASK ? { task: item.task ?? this.availableTasks()[0] ?? 'json.map' } : {}),
+      ...(item.type === STEP_TYPE.FORK ? { failFast: true } : {}),
+    };
+
+    const nextWf: WorkflowDefinition = {
+      ...wf,
+      startStepId: item.type === STEP_TYPE.INITIAL ? newStep.id : wf.startStepId || newStep.id,
+      steps: [...wf.steps, newStep],
+    };
+    this.workflow.set(nextWf);
+    this.positions.update((p) => ({ ...p, [newStep.id]: pos }));
+    this.selectStep(newStep.id);
+  }
+
+  protected defaultTriggerConfig(trigger: TriggerTypeCode): Record<string, unknown> {
+    switch (trigger) {
+      case TRIGGER_TYPE.ENTITY_CHANGE:
+        return { entityName: '', events: ['create', 'update'], filter: '' };
+      case TRIGGER_TYPE.TIME:
+        return { scheduleMode: 'cron', cron: '0 9 * * 1-5', intervalSec: 3600, timezone: 'UTC', enabled: true };
+      case TRIGGER_TYPE.MANUAL:
+      default:
+        return { description: '', allowedRoles: '', sampleInput: '{}' };
+    }
+  }
+
+  protected updateTriggerType(raw: number): void {
+    const trigger = raw as TriggerTypeCode;
+    const step = this.selectedStep();
+    if (!step) return;
+    const nextCfg = this.defaultTriggerConfig(trigger);
+    this.updateSelectedStep({ trigger, config: nextCfg });
+    this.stepConfigText.set(JSON.stringify(nextCfg, null, 2));
+  }
+
+  protected getStepCfgString(step: StepDefinition, key: string, fallback = ''): string {
+    const v = step.config?.[key];
+    return typeof v === 'string' ? v : fallback;
+  }
+
+  protected getStepCfgNumber(step: StepDefinition, key: string, fallback = 0): number {
+    const v = step.config?.[key];
+    return typeof v === 'number' ? v : fallback;
+  }
+
+  protected getStepCfgBool(step: StepDefinition, key: string, fallback = false): boolean {
+    const v = step.config?.[key];
+    return typeof v === 'boolean' ? v : fallback;
+  }
+
+  protected hasEntityEvent(step: StepDefinition, eventName: string): boolean {
+    const evs = step.config?.['events'];
+    return Array.isArray(evs) && evs.includes(eventName);
+  }
+
+  protected toggleEntityEvent(step: StepDefinition, eventName: string, checked: boolean): void {
+    const current = Array.isArray(step.config?.['events']) ? [...(step.config!['events'] as string[])] : [];
+    const next = checked
+      ? Array.from(new Set([...current, eventName]))
+      : current.filter((e) => e !== eventName);
+    this.updateStepConfigField('events', next);
+  }
+
+  protected updateStepConfigField(key: string, value: unknown): void {
+    const step = this.selectedStep();
+    if (!step) return;
+    const nextCfg = { ...(step.config ?? {}), [key]: value };
+    this.updateSelectedStep({ config: nextCfg });
+    this.stepConfigText.set(JSON.stringify(nextCfg, null, 2));
+  }
+
+  protected onNodeMoved(stepId: string, point: IPoint): void {
+    this.positions.update((p) => ({
+      ...p,
+      [stepId]: { x: Math.round(point.x), y: Math.round(point.y) },
+    }));
+  }
+
+  protected onCreateConnection(event: FCreateConnectionEvent): void {
+    if (!event.targetId) return;
+    const from = event.sourceId.replace(/^out-/, '');
+    const to = event.targetId.replace(/^in-/, '');
+    if (!from || !to || from === to) return;
+
+    const wf = this.workflow();
+    const transitions = wf.transitions ?? [];
+    if (transitions.some((t) => t.from === from && t.to === to)) {
+      return;
+    }
+
+    const updated: Transition[] = [...transitions, { from, to }];
+    this.workflow.set({ ...wf, transitions: updated });
+    this.selectEdge(updated.length - 1);
+  }
+
+  protected onSelectionChange(event: FSelectionChangeEvent): void {
+    if (event.nodeIds.length > 0) {
+      this.selectStep(event.nodeIds[0]);
+      return;
+    }
+    if (event.connectionIds.length > 0) {
+      const connId = event.connectionIds[0];
+      const idx = this.edges().findIndex((e) => e.id === connId);
+      if (idx >= 0) {
+        this.selectEdge(idx);
+        return;
+      }
+    }
+    this.selectedStepId.set(null);
+    this.selectedEdgeIndex.set(null);
+  }
+
+  protected selectStep(id: string): void {
+    this.selectedStepId.set(id);
+    this.selectedEdgeIndex.set(null);
+    const step = this.workflow().steps.find((s) => s.id === id);
+    this.stepConfigText.set(JSON.stringify(step?.config ?? {}, null, 2));
+    this.stepSetContextText.set(JSON.stringify(step?.setContext ?? {}, null, 2));
+  }
+
+  protected selectEdge(index: number): void {
+    this.selectedEdgeIndex.set(index);
+    this.selectedStepId.set(null);
+  }
+
+  // endregion
+
+  // region Inspector Mutations --------------------------------------------------------------------
+
+  protected updateWorkflowField<K extends keyof WorkflowDefinition>(
+    key: K,
+    value: WorkflowDefinition[K],
+  ): void {
+    this.workflow.update((wf) => ({ ...wf, [key]: value }));
+  }
+
+  protected applyWorkflowConfig(raw: string): void {
+    this.wfConfigText.set(raw);
+    try {
+      const parsed = raw.trim() ? JSON.parse(raw) : {};
+      this.workflow.update((wf) => ({ ...wf, config: parsed }));
+    } catch {
+      // Wait for user to finish typing valid JSON
+    }
+  }
+
+  protected updateSelectedStep(patch: Partial<StepDefinition>): void {
+    const id = this.selectedStepId();
+    if (!id) return;
+    this.workflow.update((wf) => ({
+      ...wf,
+      steps: wf.steps.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  }
+
+  protected applyStepConfig(raw: string): void {
+    this.stepConfigText.set(raw);
+    try {
+      const parsed = raw.trim() ? JSON.parse(raw) : {};
+      this.updateSelectedStep({ config: parsed });
+    } catch {
+      // Wait for valid JSON
+    }
+  }
+
+  protected applyStepSetContext(raw: string): void {
+    this.stepSetContextText.set(raw);
+    try {
+      const parsed = raw.trim() ? JSON.parse(raw) : {};
+      this.updateSelectedStep({ setContext: parsed });
+    } catch {
+      // Wait for valid JSON
+    }
+  }
+
+  protected setAsStartStep(stepId: string): void {
+    this.workflow.update((wf) => ({ ...wf, startStepId: stepId }));
+    this.showToast('info', `Start step set to "${stepId}".`);
+  }
+
+  protected deleteSelectedStep(): void {
+    const id = this.selectedStepId();
+    if (!id) return;
+    const step = this.workflow().steps.find((s) => s.id === id);
+    if (step?.type === STEP_TYPE.INITIAL) {
+      this.showToast('err', 'The initial step cannot be deleted.');
+      return;
+    }
+    this.workflow.update((wf) => {
+      const steps = wf.steps.filter((s) => s.id !== id);
+      const transitions = (wf.transitions ?? []).filter((t) => t.from !== id && t.to !== id);
+      const startStepId = wf.startStepId === id ? (steps[0]?.id ?? '') : wf.startStepId;
+      return { ...wf, steps, transitions, startStepId };
+    });
+    this.selectedStepId.set(null);
+  }
+
+  protected updateSelectedEdge(patch: Partial<Transition>): void {
+    const idx = this.selectedEdgeIndex();
+    if (idx === null) return;
+    this.workflow.update((wf) => {
+      const transitions = [...(wf.transitions ?? [])];
+      if (!transitions[idx]) return wf;
+      transitions[idx] = { ...transitions[idx], ...patch };
+      return { ...wf, transitions };
+    });
+  }
+
+  protected deleteSelectedEdge(): void {
+    const idx = this.selectedEdgeIndex();
+    if (idx === null) return;
+    this.workflow.update((wf) => ({
+      ...wf,
+      transitions: (wf.transitions ?? []).filter((_, i) => i !== idx),
+    }));
+    this.selectedEdgeIndex.set(null);
+  }
+
+  // endregion
+
+  // region Toolbar Actions ------------------------------------------------------------------------
+
+  protected autoLayout(): void {
+    const layout = this.computeAutoLayout(this.workflow());
+    this.positions.set(layout);
+    setTimeout(() => this.fitToScreen(), 50);
+  }
+
+  protected fitToScreen(): void {
+    this.canvas()?.fitToScreen(PointExtensions.initialize(80, 80), true);
+  }
+
+  protected resetZoom(): void {
+    this.canvas()?.resetScaleAndCenter(true);
+  }
+
+  protected taskDisplayLabel(taskName?: string): string {
+    switch (taskName) {
+      case 'http.request':
+        return 'HTTP';
+      case 'smtp.send':
+        return 'SMTP';
+      case 'json.map':
+        return 'MAP';
+      case 'template.render':
+        return 'Template';
+      case 'notify.slack':
+        return 'Slack';
+      case 'notify.teams':
+        return 'Teams';
+      case 'notify.webhook':
+        return 'Webhook';
+      default:
+        return taskName ?? '';
+    }
+  }
+
+  protected stepIcon(step: StepDefinition): string {
+    switch (step.type) {
+      case STEP_TYPE.INITIAL:
+        if (step.trigger === TRIGGER_TYPE.ENTITY_CHANGE) return '⚡';
+        if (step.trigger === TRIGGER_TYPE.TIME) return '⏱';
+        return '▶';
+      case STEP_TYPE.FINAL:
+        return '●';
+      case STEP_TYPE.FORK:
+        return '⑂';
+      case STEP_TYPE.JOIN:
+        return '⑃';
+      case STEP_TYPE.CONDITION:
+        return '◇';
+      default:
+        if (step.task?.startsWith('http.')) return '⇄';
+        if (step.task?.startsWith('smtp.')) return '✉';
+        if (step.task?.startsWith('json.')) return '{}';
+        if (step.task?.startsWith('template.')) return '❖';
+        if (step.task?.startsWith('notify.')) return '🔔';
+        return '⚡';
+    }
+  }
+
+  protected paletteIcon(item: PaletteItem): string {
+    return this.stepIcon({ id: '', type: item.type, task: item.task, trigger: item.trigger });
+  }
+
+  protected triggerRingClass(trigger?: TriggerTypeCode): string {
+    switch (trigger) {
+      case TRIGGER_TYPE.ENTITY_CHANGE:
+        return 'trigger-entity';
+      case TRIGGER_TYPE.TIME:
+        return 'trigger-time';
+      case TRIGGER_TYPE.MANUAL:
+      default:
+        return 'trigger-manual';
+    }
+  }
+
+  protected stepConfigCount(step: StepDefinition): number {
+    return step.config ? Object.keys(step.config).length : 0;
+  }
+
+  protected validate(): void {
+    const def = this.buildPayloadForSave();
+    this.api.validateWorkflow(def).subscribe({
+      next: (res) => {
+        if (res.error) {
+          this.showToast('err', res.error);
+        } else {
+          this.showToast('ok', `Workflow "${def.name}" is valid!`);
+        }
+      },
+      error: (err) => this.showToast('err', err?.error?.error ?? err.message ?? 'Validation failed'),
+    });
+  }
+
+  protected save(afterSave?: () => void): void {
+    const def = this.buildPayloadForSave();
+    const req$ = this.isNewWorkflow()
+      ? this.api.createWorkflow(def)
+      : this.api.updateWorkflow(def.id, def);
+
+    req$.subscribe({
+      next: (saved) => {
+        this.isNewWorkflow.set(false);
+        this.workflow.set(saved);
+        this.api.listWorkflows().subscribe((list) => this.workflows.set(list));
+        this.showToast('ok', `Saved workflow "${saved.id}".`);
+        afterSave?.();
+      },
+      error: (err) => this.showToast('err', err?.error?.error ?? err.message ?? 'Save failed'),
+    });
+  }
+
+  protected exportJSON(): void {
+    const def = this.buildPayloadForSave();
+    const blob = new Blob([JSON.stringify(def, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${def.id || 'workflow'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  protected toggleRunDrawer(): void {
+    this.runDrawerOpen.update((open) => !open);
+  }
+
+  protected runWorkflow(): void {
+    let parsedInput: unknown = {};
+    try {
+      parsedInput = this.runInputText().trim() ? JSON.parse(this.runInputText()) : {};
+    } catch {
+      this.showToast('err', 'Run input is not valid JSON.');
+      return;
+    }
+
+    this.runDrawerOpen.set(true);
+    this.running.set(true);
+
+    // Save first so the server executes the latest canvas changes.
+    this.save(() => {
+      const id = this.workflow().id;
+      this.api.runWorkflow(id, parsedInput).subscribe({
+        next: (inst) => {
+          this.lastInstance.set(inst);
+          this.running.set(false);
+          if (inst.status === WORKFLOW_STATUS.COMPLETED) {
+            this.showToast('ok', `Run completed (${inst.steps?.length ?? 0} steps).`);
+          } else {
+            this.showToast('err', `Run finished with ${statusLabel(inst.status)}: ${inst.error ?? ''}`);
+          }
+        },
+        error: (err) => {
+          this.running.set(false);
+          this.showToast('err', err?.error?.error ?? err.message ?? 'Run failed');
+        },
+      });
+    });
+  }
+
+  protected formatJSON(val: unknown): string {
+    if (val === undefined || val === null) return '';
+    try {
+      return JSON.stringify(val, null, 2);
+    } catch {
+      return String(val);
+    }
+  }
+
+  protected edgeLabel(t: Transition): string {
+    if (t.condition) return t.condition;
+    if (t.isDefault) return 'default';
+    return '';
+  }
+
+  protected nodeTypeClass(type: StepTypeCode): string {
+    switch (type) {
+      case STEP_TYPE.INITIAL:
+        return 'node-initial';
+      case STEP_TYPE.FINAL:
+        return 'node-final';
+      case STEP_TYPE.FORK:
+        return 'node-fork';
+      case STEP_TYPE.JOIN:
+        return 'node-join';
+      case STEP_TYPE.CONDITION:
+        return 'node-condition';
+      default:
+        return 'node-task';
+    }
+  }
+
+  protected nodeStatusClass(stepId: string): string {
+    const st = this.stepStatusMap()[stepId];
+    if (st === WORKFLOW_STATUS.COMPLETED) return 'status-completed';
+    if (st === WORKFLOW_STATUS.FAILED) return 'status-failed';
+    if (st === WORKFLOW_STATUS.RUNNING) return 'status-running';
+    return '';
+  }
+
+  // endregion
+
+  private buildPayloadForSave(): WorkflowDefinition {
+    const wf = structuredClone(this.workflow());
+    wf.props = { ...(wf.props ?? {}), layout: this.positions() };
+    return wf;
+  }
+
+  private createBlankWorkflow(): WorkflowDefinition {
+    return {
+      id: `wf-${Date.now().toString(36)}`,
+      name: 'New Workflow',
+      version: '1.0',
+      description: '',
+      startStepId: '',
+      config: {},
+      steps: [],
+      transitions: [],
+    };
+  }
+
+  private computeAutoLayout(def: WorkflowDefinition): Record<string, NodePosition> {
+    const out: Record<string, NodePosition> = {};
+    if (!def.steps.length) return out;
+
+    const adj = new Map<string, string[]>();
+    for (const tr of def.transitions ?? []) {
+      adj.set(tr.from, [...(adj.get(tr.from) ?? []), tr.to]);
+    }
+
+    const level = new Map<string, number>();
+    const start = def.startStepId || def.steps[0].id;
+    const queue: string[] = [start];
+    level.set(start, 0);
+
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const curLvl = level.get(cur) ?? 0;
+      for (const next of adj.get(cur) ?? []) {
+        if ((level.get(next) ?? -1) < curLvl + 1) {
+          level.set(next, curLvl + 1);
+          queue.push(next);
+        }
+      }
+    }
+
+    // Place any disconnected steps at the end.
+    for (const s of def.steps) {
+      if (!level.has(s.id)) {
+        level.set(s.id, 0);
+      }
+    }
+
+    const byLevel = new Map<number, string[]>();
+    for (const s of def.steps) {
+      const l = level.get(s.id) ?? 0;
+      byLevel.set(l, [...(byLevel.get(l) ?? []), s.id]);
+    }
+
+    const xSpacing = 270;
+    const ySpacing = 140;
+    for (const [lvl, ids] of byLevel.entries()) {
+      const totalHeight = (ids.length - 1) * ySpacing;
+      ids.forEach((id, idx) => {
+        out[id] = {
+          x: 80 + lvl * xSpacing,
+          y: 220 - totalHeight / 2 + idx * ySpacing,
+        };
+      });
+    }
+    return out;
+  }
+
+  private showToast(kind: 'ok' | 'err' | 'info', message: string): void {
+    this.toast.set({ kind, message });
+  }
+}

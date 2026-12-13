@@ -1,0 +1,40 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #f8fafc;
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Preserve flex row layout on Foblex external item clones & placeholders */
+.f-external-item,
+.f-external-item-preview,
+.f-external-item-placeholder {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 9px;
+}
+
+.f-external-item-preview {
+  z-index: 9999 !important;
+  background: #ffffff;
+  border: 1px solid #3b82f6;
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}

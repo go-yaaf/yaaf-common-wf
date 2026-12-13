@@ -32,7 +32,10 @@ func TestStoreDefinitionCRUD(t *testing.T) {
 
 	def, err := workflow.NewBuilder("wf-1", "Test Workflow").
 		Version("1.0").
-		Step("s1", "task.one").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("s1", "task.one").
+		AddFinal("end").
+		Chain("start", "s1", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -78,7 +81,10 @@ func TestStoreWithEngineEndToEnd(t *testing.T) {
 
 	def, err := workflow.NewBuilder("greeter", "Greeter Workflow").
 		Version("1.0").
-		Step("greet", "greet").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("greet", "greet").
+		AddFinal("end").
+		Chain("start", "greet", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -99,7 +105,7 @@ func TestStoreWithEngineEndToEnd(t *testing.T) {
 	loaded, err := store.GetInstance(ctx, inst1.Id)
 	require.NoError(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, loaded.Status)
-	assert.Len(t, loaded.Steps, 1)
+	assert.Len(t, loaded.Steps, 3)
 
 	// Filter & list
 	all, err := store.ListInstances(ctx, model.InstanceFilter{

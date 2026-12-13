@@ -1,0 +1,715 @@
+<div class="builder-shell">
+  <!-- Full-bleed Foblex Canvas Layer -->
+  <main class="canvas-stage">
+    <f-flow
+      fDraggable
+      (fCreateNode)="onCreateNode($event)"
+      (fCreateConnection)="onCreateConnection($event)"
+      (fSelectionChange)="onSelectionChange($event)"
+    >
+      <f-background>
+        <f-circle-pattern />
+      </f-background>
+
+      <f-canvas fZoom>
+        <f-connection-for-create fType="bezier" fBehavior="fixed" />
+
+        @for (edge of edges(); track edge.id) {
+          <f-connection
+            [fConnectionId]="edge.id"
+            [fOutputId]="'out-' + edge.transition.from"
+            [fInputId]="'in-' + edge.transition.to"
+            fType="bezier"
+            fBehavior="fixed"
+          >
+            <svg viewBox="0 0 10 10" fMarker [type]="'end'" [height]="8" [width]="8" [refX]="7" [refY]="5">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
+            </svg>
+            @if (edgeLabel(edge.transition); as lbl) {
+              <div
+                fConnectionContent
+                [position]="0.5"
+                class="edge-pill"
+                [class.edge-pill-default]="edge.transition.isDefault"
+              >
+                {{ lbl }}
+              </div>
+            }
+          </f-connection>
+        }
+
+        @for (node of nodes(); track node.step.id) {
+          <div
+            fNode
+            fDragHandle
+            [fNodeId]="node.step.id"
+            [fNodePosition]="node.position"
+            (fNodePositionChange)="onNodeMoved(node.step.id, $event)"
+            class="wf-node-host"
+          >
+            @if (node.step.type === STEP_TYPE.INITIAL) {
+              <!-- Initial Step: Hollow circle with trigger icon inside, output port only -->
+              <div
+                class="circle-node-wrap"
+                [class.circle-selected]="selectedStepId() === node.step.id"
+              >
+                <div
+                  class="circle-initial"
+                  [class.trigger-manual]="(node.step.trigger ?? TRIGGER_TYPE.MANUAL) === TRIGGER_TYPE.MANUAL"
+                  [class.trigger-entity]="node.step.trigger === TRIGGER_TYPE.ENTITY_CHANGE"
+                  [class.trigger-time]="node.step.trigger === TRIGGER_TYPE.TIME"
+                  [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
+                  [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
+                  [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
+                >
+                  @if (node.step.trigger === TRIGGER_TYPE.ENTITY_CHANGE) {
+                    <svg class="trigger-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <ellipse cx="12" cy="5" rx="7" ry="3"></ellipse>
+                      <path d="M5 5v6c0 1.66 3.13 3 7 3s7-1.34 7-3V5"></path>
+                      <path d="M5 11v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"></path>
+                    </svg>
+                  } @else if (node.step.trigger === TRIGGER_TYPE.TIME) {
+                    <svg class="trigger-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <polyline points="12 7 12 12 15.5 14"></polyline>
+                    </svg>
+                  } @else {
+                    <svg class="trigger-svg" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="8,5 19,12 8,19"></polygon>
+                    </svg>
+                  }
+                  <div
+                    fNodeOutput
+                    [fOutputId]="'out-' + node.step.id"
+                    [fOutputMultiple]="true"
+                    fOutputConnectableSide="right"
+                    class="node-port port-out"
+                    title="Drag to connect"
+                  ></div>
+                </div>
+                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
+                <div class="circle-sub">{{ triggerTypeLabel(node.step.trigger) }}</div>
+              </div>
+            } @else if (node.step.type === STEP_TYPE.FINAL) {
+              <!-- Final Step: Full solid green circle, input port only -->
+              <div
+                class="circle-node-wrap"
+                [class.circle-selected]="selectedStepId() === node.step.id"
+              >
+                <div
+                  class="circle-final"
+                  [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
+                  [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
+                  [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
+                >
+                  <div
+                    fNodeInput
+                    [fInputId]="'in-' + node.step.id"
+                    fInputConnectableSide="left"
+                    class="node-port port-in"
+                    title="Connect input"
+                  ></div>
+                </div>
+                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
+              </div>
+            } @else {
+              <div
+                class="ai-node"
+                [class.node-task]="node.step.type === STEP_TYPE.TASK"
+                [class.node-fork]="node.step.type === STEP_TYPE.FORK"
+                [class.node-join]="node.step.type === STEP_TYPE.JOIN"
+                [class.node-condition]="node.step.type === STEP_TYPE.CONDITION"
+                [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
+                [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
+                [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
+                [class.ai-node-selected]="selectedStepId() === node.step.id"
+              >
+                <div
+                  fNodeInput
+                  [fInputId]="'in-' + node.step.id"
+                  fInputConnectableSide="left"
+                  class="node-port port-in"
+                  title="Input port"
+                ></div>
+
+                <div class="ai-node-head">
+                  <div class="ai-node-icon">{{ stepIcon(node.step) }}</div>
+                  <div class="ai-node-meta">
+                    <div class="ai-node-title">{{ node.step.name || node.step.id }}</div>
+                    <div class="ai-node-kind">
+                      @if (node.step.type === STEP_TYPE.TASK) {
+                        {{ taskDisplayLabel(node.step.task) }}
+                      } @else {
+                        {{ stepTypeLabel(node.step.type) }}
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                @if (
+                  stepConfigCount(node.step) > 0 ||
+                  (node.step.maxRetries ?? 0) > 0 ||
+                  (node.step.timeoutMs ?? 0) > 0 ||
+                  (node.step.delayMs ?? 0) > 0
+                ) {
+                  <div class="ai-node-chips">
+                    @if (stepConfigCount(node.step) > 0) {
+                      <span class="chip">{{ stepConfigCount(node.step) }} cfg</span>
+                    }
+                    @if ((node.step.maxRetries ?? 0) > 0) {
+                      <span class="chip">retry ×{{ node.step.maxRetries }}</span>
+                    }
+                    @if ((node.step.timeoutMs ?? 0) > 0) {
+                      <span class="chip">{{ node.step.timeoutMs }}ms</span>
+                    }
+                    @if ((node.step.delayMs ?? 0) > 0) {
+                      <span class="chip">delay {{ node.step.delayMs }}ms</span>
+                    }
+                  </div>
+                }
+
+                <div
+                  fNodeOutput
+                  [fOutputId]="'out-' + node.step.id"
+                  [fOutputMultiple]="true"
+                  fOutputConnectableSide="right"
+                  class="node-port port-out"
+                  title="Drag to connect"
+                ></div>
+              </div>
+            }
+          </div>
+        }
+      </f-canvas>
+    </f-flow>
+  </main>
+
+  <!-- Floating Top Bar -->
+  <header class="floating-topbar">
+    <div class="bar-group">
+      <div class="brand-mark">Y</div>
+      <span class="brand-name">YAAF Flow</span>
+      <span class="bar-divider"></span>
+      <select
+        class="wf-select"
+        [ngModel]="workflow().id"
+        (ngModelChange)="onSelectWorkflow($event)"
+      >
+        @if (isNewWorkflow()) {
+          <option [value]="workflow().id">{{ workflow().name }} (draft)</option>
+        }
+        @for (wf of workflows(); track wf.id) {
+          <option [value]="wf.id">{{ wf.name }}</option>
+        }
+      </select>
+      <button class="icon-btn" (click)="newWorkflow()" title="New workflow">+ New</button>
+    </div>
+
+    <div class="bar-group">
+      <button class="icon-btn" (click)="validate()">Validate</button>
+      <button class="icon-btn" (click)="exportJSON()">Export</button>
+      <button class="icon-btn btn-primary" (click)="save()">Save</button>
+      <button class="icon-btn btn-run" (click)="toggleRunDrawer()">▶ Run</button>
+    </div>
+  </header>
+
+  @if (toast(); as t) {
+    <div class="floating-toast" [class]="'floating-toast toast-' + t.kind">
+      <span>{{ t.message }}</span>
+      <button class="toast-close" (click)="toast.set(null)">×</button>
+    </div>
+  }
+
+  <!-- Floating Left Palette Panel -->
+  <aside class="floating-panel panel-left">
+    <div class="panel-title">Components</div>
+    <input
+      class="palette-search"
+      type="search"
+      placeholder="Search steps & tasks..."
+      [ngModel]="paletteQuery()"
+      (ngModelChange)="paletteQuery.set($event)"
+    />
+
+    <div class="palette-scroll">
+      @if (lifecyclePalette().length > 0) {
+        <div class="palette-group">
+          <div class="group-label">Start &amp; End</div>
+          @for (item of lifecyclePalette(); track item.label) {
+            <div
+              class="palette-card"
+              [class.node-initial]="item.type === STEP_TYPE.INITIAL"
+              [class.node-final]="item.type === STEP_TYPE.FINAL"
+              fExternalItem
+              [fData]="item"
+              (click)="onPaletteClick(item)"
+            >
+              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-label">{{ item.label }}</span>
+            </div>
+          }
+        </div>
+      }
+
+      @if (controlPalette().length > 0) {
+        <div class="palette-group">
+          <div class="group-label">Flow Control</div>
+          @for (item of controlPalette(); track item.label) {
+            <div
+              class="palette-card"
+              [class.node-fork]="item.type === STEP_TYPE.FORK"
+              [class.node-join]="item.type === STEP_TYPE.JOIN"
+              [class.node-condition]="item.type === STEP_TYPE.CONDITION"
+              fExternalItem
+              [fData]="item"
+              (click)="onPaletteClick(item)"
+            >
+              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-label">{{ item.label }}</span>
+            </div>
+          }
+        </div>
+      }
+
+      @if (builtinPalette().length > 0) {
+        <div class="palette-group">
+          <div class="group-label">Tasks</div>
+          @for (item of builtinPalette(); track item.label) {
+            <div
+              class="palette-card node-task"
+              fExternalItem
+              [fData]="item"
+              (click)="onPaletteClick(item)"
+            >
+              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-label">{{ item.label }}</span>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </aside>
+
+  <!-- Floating Bottom-Center Canvas Controls -->
+  <div class="floating-controls" [class.controls-raised]="runDrawerOpen()">
+    <button class="ctrl-btn" (click)="autoLayout()" title="Auto-layout DAG">Auto Layout</button>
+    <span class="ctrl-sep"></span>
+    <button class="ctrl-btn" (click)="fitToScreen()" title="Fit to screen">Fit</button>
+    <span class="ctrl-sep"></span>
+    <button class="ctrl-btn" (click)="resetZoom()" title="Reset zoom to 100%">100%</button>
+  </div>
+
+  <!-- Floating Right Inspector Panel -->
+  <aside class="floating-panel panel-right">
+    @if (selectedStep(); as step) {
+      <div class="panel-header">
+        <div class="panel-header-title">
+          <span class="mini-icon" [class]="'mini-icon ' + nodeTypeClass(step.type)">{{ stepIcon(step) }}</span>
+          <span>{{ step.id }}</span>
+        </div>
+        @if (step.type !== STEP_TYPE.INITIAL) {
+          <button class="icon-btn btn-danger-ghost" (click)="deleteSelectedStep()">Delete</button>
+        }
+      </div>
+
+      <div class="inspector-scroll">
+        <label class="field">
+          <span>Display Name</span>
+          <input
+            type="text"
+            [ngModel]="step.name ?? ''"
+            (ngModelChange)="updateSelectedStep({ name: $event })"
+          />
+        </label>
+
+        @if (step.type === STEP_TYPE.INITIAL) {
+          <!-- Dedicated Initial Step Trigger Configuration Window -->
+          <div class="trigger-config-card">
+            <div class="group-label">Trigger Configuration</div>
+
+            <label class="field">
+              <span>Trigger Type</span>
+              <select
+                [ngModel]="step.trigger ?? TRIGGER_TYPE.MANUAL"
+                (ngModelChange)="updateTriggerType(+$event)"
+              >
+                <option [value]="TRIGGER_TYPE.MANUAL">Start (Manual)</option>
+                <option [value]="TRIGGER_TYPE.ENTITY_CHANGE">On Change (Entity)</option>
+                <option [value]="TRIGGER_TYPE.TIME">Time (Schedule)</option>
+              </select>
+            </label>
+
+            @if ((step.trigger ?? TRIGGER_TYPE.MANUAL) === TRIGGER_TYPE.MANUAL) {
+              <label class="field">
+                <span>Trigger Instructions</span>
+                <textarea
+                  rows="2"
+                  placeholder="Optional notes for operators triggering this workflow"
+                  [ngModel]="getStepCfgString(step, 'description')"
+                  (ngModelChange)="updateStepConfigField('description', $event)"
+                ></textarea>
+              </label>
+              <label class="field">
+                <span>Allowed Roles (comma-separated)</span>
+                <input
+                  type="text"
+                  placeholder="e.g. admin, operator"
+                  [ngModel]="getStepCfgString(step, 'allowedRoles')"
+                  (ngModelChange)="updateStepConfigField('allowedRoles', $event)"
+                />
+              </label>
+              <label class="field">
+                <span>Default Input Payload (JSON)</span>
+                <textarea
+                  rows="3"
+                  [ngModel]="getStepCfgString(step, 'sampleInput', '{}')"
+                  (ngModelChange)="updateStepConfigField('sampleInput', $event)"
+                ></textarea>
+              </label>
+            } @else if (step.trigger === TRIGGER_TYPE.ENTITY_CHANGE) {
+              <label class="field">
+                <span>Entity Name</span>
+                <input
+                  type="text"
+                  placeholder="e.g. Order, Invoice, User"
+                  [ngModel]="getStepCfgString(step, 'entityName')"
+                  (ngModelChange)="updateStepConfigField('entityName', $event)"
+                />
+              </label>
+              <div class="field">
+                <span>Trigger On Events</span>
+                <div class="event-checks">
+                  <label class="field-check-inline">
+                    <input
+                      type="checkbox"
+                      [ngModel]="hasEntityEvent(step, 'create')"
+                      (ngModelChange)="toggleEntityEvent(step, 'create', $event)"
+                    />
+                    <span>Create</span>
+                  </label>
+                  <label class="field-check-inline">
+                    <input
+                      type="checkbox"
+                      [ngModel]="hasEntityEvent(step, 'update')"
+                      (ngModelChange)="toggleEntityEvent(step, 'update', $event)"
+                    />
+                    <span>Update</span>
+                  </label>
+                  <label class="field-check-inline">
+                    <input
+                      type="checkbox"
+                      [ngModel]="hasEntityEvent(step, 'delete')"
+                      (ngModelChange)="toggleEntityEvent(step, 'delete', $event)"
+                    />
+                    <span>Delete</span>
+                  </label>
+                </div>
+              </div>
+              <label class="field">
+                <span>Filter Expression</span>
+                <input
+                  type="text"
+                  placeholder="e.g. status == 'paid'"
+                  [ngModel]="getStepCfgString(step, 'filter')"
+                  (ngModelChange)="updateStepConfigField('filter', $event)"
+                />
+              </label>
+            } @else if (step.trigger === TRIGGER_TYPE.TIME) {
+              <label class="field">
+                <span>Schedule Mode</span>
+                <select
+                  [ngModel]="getStepCfgString(step, 'scheduleMode', 'cron')"
+                  (ngModelChange)="updateStepConfigField('scheduleMode', $event)"
+                >
+                  <option value="cron">Cron Expression</option>
+                  <option value="interval">Fixed Interval</option>
+                </select>
+              </label>
+              @if (getStepCfgString(step, 'scheduleMode', 'cron') === 'cron') {
+                <label class="field">
+                  <span>Cron Expression</span>
+                  <input
+                    type="text"
+                    placeholder="0 9 * * 1-5"
+                    [ngModel]="getStepCfgString(step, 'cron', '0 9 * * 1-5')"
+                    (ngModelChange)="updateStepConfigField('cron', $event)"
+                  />
+                </label>
+              } @else {
+                <label class="field">
+                  <span>Interval (seconds)</span>
+                  <input
+                    type="number"
+                    [ngModel]="getStepCfgNumber(step, 'intervalSec', 3600)"
+                    (ngModelChange)="updateStepConfigField('intervalSec', +$event || 60)"
+                  />
+                </label>
+              }
+              <label class="field">
+                <span>Timezone</span>
+                <input
+                  type="text"
+                  placeholder="UTC"
+                  [ngModel]="getStepCfgString(step, 'timezone', 'UTC')"
+                  (ngModelChange)="updateStepConfigField('timezone', $event)"
+                />
+              </label>
+              <label class="field-check">
+                <input
+                  type="checkbox"
+                  [ngModel]="getStepCfgBool(step, 'enabled', true)"
+                  (ngModelChange)="updateStepConfigField('enabled', $event)"
+                />
+                <span>Schedule Enabled</span>
+              </label>
+            }
+          </div>
+        } @else if (step.type === STEP_TYPE.FINAL) {
+          <div class="final-note">
+            Final step marks a terminal completion point of the workflow. A workflow may have one or more final steps.
+          </div>
+        } @else {
+          @if (step.type === STEP_TYPE.TASK) {
+            <label class="field">
+              <span>Task Handler</span>
+              <select
+                [ngModel]="step.task ?? ''"
+                (ngModelChange)="updateSelectedStep({ task: $event })"
+              >
+                @for (t of availableTasks(); track t) {
+                  <option [value]="t">{{ taskDisplayLabel(t) }}</option>
+                }
+              </select>
+            </label>
+          }
+
+          @if (step.type === STEP_TYPE.FORK) {
+            <label class="field-check">
+              <input
+                type="checkbox"
+                [ngModel]="!!step.failFast"
+                (ngModelChange)="updateSelectedStep({ failFast: $event })"
+              />
+              <span>Fail Fast (cancel sibling branches on error)</span>
+            </label>
+          }
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Delay (ms)</span>
+              <input
+                type="number"
+                [ngModel]="step.delayMs ?? 0"
+                (ngModelChange)="updateSelectedStep({ delayMs: +$event || 0 })"
+              />
+            </label>
+            <label class="field">
+              <span>Timeout (ms)</span>
+              <input
+                type="number"
+                [ngModel]="step.timeoutMs ?? 0"
+                (ngModelChange)="updateSelectedStep({ timeoutMs: +$event || 0 })"
+              />
+            </label>
+            <label class="field">
+              <span>Max Retries</span>
+              <input
+                type="number"
+                [ngModel]="step.maxRetries ?? 0"
+                (ngModelChange)="updateSelectedStep({ maxRetries: +$event || 0 })"
+              />
+            </label>
+            <label class="field">
+              <span>Retry Delay (ms)</span>
+              <input
+                type="number"
+                [ngModel]="step.retryDelayMs ?? 0"
+                (ngModelChange)="updateSelectedStep({ retryDelayMs: +$event || 0 })"
+              />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Step Config (JSON)</span>
+            <textarea
+              rows="4"
+              [ngModel]="stepConfigText()"
+              (ngModelChange)="applyStepConfig($event)"
+            ></textarea>
+          </label>
+
+          <label class="field">
+            <span>Set Global Context (JSON)</span>
+            <textarea
+              rows="3"
+              [ngModel]="stepSetContextText()"
+              (ngModelChange)="applyStepSetContext($event)"
+            ></textarea>
+          </label>
+        }
+      </div>
+    } @else if (selectedEdge(); as edge) {
+      <div class="panel-header">
+        <span class="panel-title-inline">Transition</span>
+        <button class="icon-btn btn-danger-ghost" (click)="deleteSelectedEdge()">Delete</button>
+      </div>
+
+      <div class="inspector-scroll">
+        <div class="route-pill">
+          <span>{{ edge.transition.from }}</span>
+          <span class="route-arrow">→</span>
+          <span>{{ edge.transition.to }}</span>
+        </div>
+
+        <label class="field">
+          <span>Condition Expression / Predicate</span>
+          <input
+            type="text"
+            placeholder="e.g. amount > 100 or isVIP"
+            [ngModel]="edge.transition.condition ?? ''"
+            (ngModelChange)="updateSelectedEdge({ condition: $event })"
+          />
+        </label>
+
+        <label class="field-check">
+          <input
+            type="checkbox"
+            [ngModel]="!!edge.transition.isDefault"
+            (ngModelChange)="updateSelectedEdge({ isDefault: $event })"
+          />
+          <span>Default / Fallback Route</span>
+        </label>
+      </div>
+    } @else {
+      <div class="panel-header">
+        <span class="panel-title-inline">Workflow Settings</span>
+      </div>
+
+      <div class="inspector-scroll">
+        <label class="field">
+          <span>Workflow ID</span>
+          <input
+            type="text"
+            [disabled]="!isNewWorkflow()"
+            [ngModel]="workflow().id"
+            (ngModelChange)="updateWorkflowField('id', $event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Name</span>
+          <input
+            type="text"
+            [ngModel]="workflow().name"
+            (ngModelChange)="updateWorkflowField('name', $event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Version</span>
+          <input
+            type="text"
+            [ngModel]="workflow().version ?? ''"
+            (ngModelChange)="updateWorkflowField('version', $event)"
+          />
+        </label>
+
+        <label class="field">
+          <span>Description</span>
+          <textarea
+            rows="2"
+            [ngModel]="workflow().description ?? ''"
+            (ngModelChange)="updateWorkflowField('description', $event)"
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span>Start Step</span>
+          <select
+            [ngModel]="workflow().startStepId"
+            (ngModelChange)="updateWorkflowField('startStepId', $event)"
+          >
+            @for (s of workflow().steps; track s.id) {
+              <option [value]="s.id">{{ s.name || s.id }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Global Config (JSON)</span>
+          <textarea
+            rows="5"
+            [ngModel]="wfConfigText()"
+            (ngModelChange)="applyWorkflowConfig($event)"
+          ></textarea>
+        </label>
+      </div>
+    }
+  </aside>
+
+  <!-- Floating Bottom Run & Monitor Drawer -->
+  @if (runDrawerOpen()) {
+    <section class="floating-drawer">
+      <div class="drawer-head">
+        <strong>Run &amp; Execution Monitor</strong>
+        <div class="bar-group">
+          <button class="icon-btn btn-run" [disabled]="running()" (click)="runWorkflow()">
+            {{ running() ? 'Running...' : '▶ Execute' }}
+          </button>
+          <button class="icon-btn" (click)="runDrawerOpen.set(false)">Close</button>
+        </div>
+      </div>
+
+      <div class="drawer-grid">
+        <div class="drawer-pane">
+          <div class="group-label">Input JSON</div>
+          <textarea
+            class="code-box"
+            [ngModel]="runInputText()"
+            (ngModelChange)="runInputText.set($event)"
+          ></textarea>
+        </div>
+
+        @if (lastInstance(); as inst) {
+          <div class="drawer-pane">
+            <div class="group-label">
+              Output
+              <span [class]="'status-pill status-' + statusLabel(inst.status).toLowerCase()">
+                {{ statusLabel(inst.status) }}
+              </span>
+            </div>
+            <pre class="code-box">{{ formatJSON(inst.output ?? inst.error) }}</pre>
+          </div>
+
+          <div class="drawer-pane drawer-pane-wide">
+            <div class="group-label">Step Trace ({{ inst.steps.length }})</div>
+            <div class="table-wrap">
+              <table class="trace-table">
+                <thead>
+                  <tr>
+                    <th>Step</th>
+                    <th>Type</th>
+                    <th>Branch</th>
+                    <th>Status</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (s of inst.steps; track $index) {
+                    <tr>
+                      <td>{{ s.stepId }}</td>
+                      <td>{{ stepTypeLabel(s.stepType) }}</td>
+                      <td>{{ s.branch || '—' }}</td>
+                      <td>{{ statusLabel(s.status) }}</td>
+                      <td>{{ s.durationMs ?? 0 }}ms</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        }
+      </div>
+    </section>
+  }
+</div>

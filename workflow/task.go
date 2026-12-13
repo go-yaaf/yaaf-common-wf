@@ -36,16 +36,19 @@ func TypedTask[In, Out any](fn func(ctx context.Context, in In) (Out, error)) Ta
 	}
 }
 
-// TaskRegistry is a thread-safe registry mapping task names to Go TaskFuncs.
+// TaskRegistry is a thread-safe registry mapping task names to Go TaskFuncs
+// and optional condition names to Go ConditionFuncs.
 type TaskRegistry struct {
-	mu    sync.RWMutex
-	tasks map[string]TaskFunc
+	mu         sync.RWMutex
+	tasks      map[string]TaskFunc
+	conditions map[string]ConditionFunc
 }
 
 // NewTaskRegistry creates an empty TaskRegistry.
 func NewTaskRegistry() *TaskRegistry {
 	return &TaskRegistry{
-		tasks: make(map[string]TaskFunc),
+		tasks:      make(map[string]TaskFunc),
+		conditions: make(map[string]ConditionFunc),
 	}
 }
 
@@ -101,4 +104,39 @@ func (r *TaskRegistry) List() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// RegisterCondition binds a condition name to a Go ConditionFunc for conditional transitions.
+func (r *TaskRegistry) RegisterCondition(name string, fn ConditionFunc) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("condition name cannot be empty")
+	}
+	if fn == nil {
+		return fmt.Errorf("condition function for %q cannot be nil", name)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, exists := r.conditions[name]; exists {
+		return fmt.Errorf("duplicate condition registration: %q", name)
+	}
+	r.conditions[name] = fn
+	return nil
+}
+
+// MustRegisterCondition registers a condition and panics if registration fails.
+func (r *TaskRegistry) MustRegisterCondition(name string, fn ConditionFunc) {
+	if err := r.RegisterCondition(name, fn); err != nil {
+		panic(err)
+	}
+}
+
+// GetCondition returns the ConditionFunc registered under name.
+func (r *TaskRegistry) GetCondition(name string) (ConditionFunc, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	fn, ok := r.conditions[name]
+	return fn, ok
 }

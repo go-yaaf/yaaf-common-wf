@@ -18,6 +18,7 @@ type WorkflowInstance struct {
 	Input           json.RawMessage    `json:"input,omitempty"`           // Initial workflow input JSON
 	Output          json.RawMessage    `json:"output,omitempty"`          // Final workflow output JSON
 	Error           string             `json:"error,omitempty"`           // Error message if failed or canceled
+	Context         Json               `json:"context,omitempty"`         // Shared runtime global context variables set/read by steps
 	Steps           []StepInstance     `json:"steps"`                     // Ordered log of step instances
 	StartedOn       Timestamp          `json:"startedOn"`                 // Workflow start time [Epoch milliseconds Timestamp]
 	CompletedOn     Timestamp          `json:"completedOn,omitempty"`     // Workflow end time [Epoch milliseconds Timestamp]
@@ -30,6 +31,7 @@ func (a *WorkflowInstance) NAME() string  { return a.WorkflowId }
 func NewWorkflowInstance() Entity {
 	return &WorkflowInstance{
 		BaseEntityEx: BaseEntityEx{CreatedOn: Now(), UpdatedOn: Now(), Id: GUID(), Props: make(Json)},
+		Context:      make(Json),
 		Steps:        make([]StepInstance, 0),
 	}
 }
@@ -44,6 +46,12 @@ func (a *WorkflowInstance) Clone() *WorkflowInstance {
 		cp.Props = make(Json, len(a.Props))
 		for k, v := range a.Props {
 			cp.Props[k] = v
+		}
+	}
+	if a.Context != nil {
+		cp.Context = make(Json, len(a.Context))
+		for k, v := range a.Context {
+			cp.Context[k] = v
 		}
 	}
 	cp.Input = cloneRawJSON(a.Input)

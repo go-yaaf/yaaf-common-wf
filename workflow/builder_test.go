@@ -15,18 +15,30 @@ import (
 func TestBuilderAndJSONRoundTrip(t *testing.T) {
 	def, err := workflow.NewBuilder("order-processing", "Order Processing").
 		Version("1.0").
-		Description("Processes orders with parallel fulfillment").
-		Step("validate", "order.validate", workflow.WithStepName("Validate Order")).
-		Fork("fulfillment",
-			workflow.Branch("payment", func(b *workflow.BranchBuilder) {
-				b.Step("charge", "payment.charge").
-					Step("receipt", "payment.receipt")
-			}),
-			workflow.Branch("inventory", func(b *workflow.BranchBuilder) {
-				b.Step("reserve", "inventory.reserve")
-			}),
-		).
-		Step("notify", "order.notify").
+		Description("Processes orders with conditional review and parallel fulfillment").
+		Config("dbUrl", "postgres://localhost:5432/orders").
+		Config("maxRetries", float64(3)).
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("validate", "order.validate", workflow.WithStepName("Validate Order"), workflow.WithConfig("strict", true)).
+		AddCondition("check-amount").
+		AddTask("review", "order.review").
+		AddFork("fulfillment-fork").
+		AddTask("charge", "payment.charge").
+		AddTask("receipt", "payment.receipt").
+		AddTask("reserve", "inventory.reserve").
+		AddJoin("fulfillment-join").
+		AddTask("notify", "order.notify").
+		AddFinal("end").
+		Connect("start", "validate").
+		Connect("validate", "check-amount").
+		ConnectWhen("check-amount", "review", "amount > 1000").
+		ConnectDefault("check-amount", "fulfillment-fork").
+		Connect("review", "fulfillment-fork").
+		Connect("fulfillment-fork", "charge").
+		Connect("fulfillment-fork", "reserve").
+		Chain("charge", "receipt", "fulfillment-join").
+		Connect("reserve", "fulfillment-join").
+		Chain("fulfillment-join", "notify", "end").
 		Build()
 	require.NoError(t, err)
 
@@ -50,9 +62,9 @@ func TestLoadTestdataFixture(t *testing.T) {
 	def, err := workflow.LoadFromFile(filepath.Join("testdata", "order_workflow.json"))
 	require.NoError(t, err)
 	assert.Equal(t, "order-processing", def.Id)
-	assert.Len(t, def.Steps, 3)
-	assert.Equal(t, model.StepTypeCodes.PARALLEL, def.Steps[1].Type)
-	assert.Len(t, def.Steps[1].Branches, 2)
+	assert.Equal(t, "start", def.StartStepId)
+	assert.Len(t, def.Steps, 11)
+	assert.Len(t, def.Transitions, 12)
 }
 
 func TestDefinitionValidationErrors(t *testing.T) {
@@ -61,59 +73,133 @@ func TestDefinitionValidationErrors(t *testing.T) {
 		def  *model.WorkflowDefinition
 	}{
 		{
-			name: "missing id",
+			name: "missing initial step",
 			def: &model.WorkflowDefinition{
-				Name:  "No ID",
-				Steps: []model.StepDefinition{{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"}},
-			},
-		},
-		{
-			name: "no steps",
-			def: &model.WorkflowDefinition{
-				BaseEntityEx: entity.BaseEntityEx{Id: "wf-1"},
-				Name:         "Empty",
-			},
-		},
-		{
-			name: "duplicate step id across branches",
-			def: &model.WorkflowDefinition{
-				BaseEntityEx: entity.BaseEntityEx{Id: "wf-dup"},
-				Name:         "Duplicate IDs",
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-no-init"},
+				Name:         "No Initial",
+				StartStepId:  "s1",
 				Steps: []model.StepDefinition{
 					{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"},
-					{
-						Id:   "fork1",
-						Type: model.StepTypeCodes.PARALLEL,
-						Branches: []model.BranchDefinition{
-							{Name: "b1", Steps: []model.StepDefinition{{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t2"}}},
-						},
-					},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
 				},
+				Transitions: []model.Transition{{From: "s1", To: "end"}},
 			},
 		},
 		{
-			name: "duplicate branch name",
+			name: "multiple initial steps",
 			def: &model.WorkflowDefinition{
-				BaseEntityEx: entity.BaseEntityEx{Id: "wf-dup-branch"},
-				Name:         "Duplicate Branch",
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-two-init"},
+				Name:         "Two Initials",
+				StartStepId:  "i1",
 				Steps: []model.StepDefinition{
-					{
-						Id:   "fork1",
-						Type: model.StepTypeCodes.PARALLEL,
-						Branches: []model.BranchDefinition{
-							{Name: "same", Steps: []model.StepDefinition{{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"}}},
-							{Name: "same", Steps: []model.StepDefinition{{Id: "s2", Type: model.StepTypeCodes.TASK, Task: "t2"}}},
-						},
-					},
+					{Id: "i1", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "i2", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.TIME},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "i1", To: "end"},
+					{From: "i2", To: "end"},
 				},
 			},
 		},
 		{
-			name: "task step missing task name",
+			name: "missing final step",
 			def: &model.WorkflowDefinition{
-				BaseEntityEx: entity.BaseEntityEx{Id: "wf-no-task"},
-				Name:         "Missing Task",
-				Steps:        []model.StepDefinition{{Id: "s1", Type: model.StepTypeCodes.TASK}},
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-no-final"},
+				Name:         "No Final",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"},
+				},
+				Transitions: []model.Transition{{From: "start", To: "s1"}},
+			},
+		},
+		{
+			name: "task step without incoming transition",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-no-in"},
+				Name:         "No Input",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "orphan", Type: model.StepTypeCodes.TASK, Task: "t1"},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "end"},
+					{From: "orphan", To: "end"},
+				},
+			},
+		},
+		{
+			name: "task step without outgoing transition",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-no-out"},
+				Name:         "No Output",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "deadend", Type: model.StepTypeCodes.TASK, Task: "t1"},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "deadend"},
+				},
+			},
+		},
+		{
+			name: "initial step with incoming transition",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-init-in"},
+				Name:         "Init Has Input",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "s1"},
+					{From: "s1", To: "start"},
+				},
+			},
+		},
+		{
+			name: "final step with outgoing transition",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-final-out"},
+				Name:         "Final Has Output",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+					{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "end"},
+					{From: "end", To: "s1"},
+				},
+			},
+		},
+		{
+			name: "cycle detected",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-cycle"},
+				Name:         "Cycle",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "s1", Type: model.StepTypeCodes.TASK, Task: "t1"},
+					{Id: "s2", Type: model.StepTypeCodes.TASK, Task: "t2"},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "s1"},
+					{From: "s1", To: "s2"},
+					{From: "s2", To: "s1", Condition: "retry == true"},
+					{From: "s2", To: "end", IsDefault: true},
+				},
 			},
 		},
 	}

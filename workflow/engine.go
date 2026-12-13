@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-yaaf/yaaf-common/entity"
 	"github.com/go-yaaf/yaaf-common/logger"
@@ -34,7 +36,8 @@ func WithDefinitionStore(store DefinitionStore) EngineOption {
 	}
 }
 
-// Engine executes workflow definitions, manages parallel branches, and tracks/logs instances.
+// Engine acts as the workflow controller: it resolves workflow-level transitions,
+// orchestrates sequential, parallel (fork/join), and conditional routes, and tracks/logs instances.
 type Engine struct {
 	registry    *TaskRegistry
 	instances   InstanceStore
@@ -180,22 +183,132 @@ func (e *Engine) unregisterActive(id string) {
 	e.activeMu.Unlock()
 }
 
+// workflowGraph is the compiled lookup view of a WorkflowDefinition's steps, transitions, and global config.
+type workflowGraph struct {
+	config       entity.Json
+	steps        map[string]model.StepDefinition
+	outgoing     map[string][]model.Transition
+	matchingJoin map[string]string // forkStepID -> matching joinStepID (if any)
+}
+
+func compileGraph(def *model.WorkflowDefinition) *workflowGraph {
+	g := &workflowGraph{
+		config:       def.Config,
+		steps:        make(map[string]model.StepDefinition, len(def.Steps)),
+		outgoing:     make(map[string][]model.Transition, len(def.Steps)),
+		matchingJoin: make(map[string]string),
+	}
+	for _, s := range def.Steps {
+		g.steps[s.Id] = s
+	}
+	for _, tr := range def.Transitions {
+		g.outgoing[tr.From] = append(g.outgoing[tr.From], tr)
+	}
+	for id, s := range g.steps {
+		if s.Type == model.StepTypeCodes.FORK {
+			if joinID := g.findMatchingJoin(id); joinID != "" {
+				g.matchingJoin[id] = joinID
+			}
+		}
+	}
+	return g
+}
+
+// findMatchingJoin finds the nearest JOIN step reachable at nesting depth 0
+// from every outgoing branch of forkID.
+func (g *workflowGraph) findMatchingJoin(forkID string) string {
+	branches := g.outgoing[forkID]
+	if len(branches) == 0 {
+		return ""
+	}
+
+	type queueItem struct {
+		id    string
+		depth int
+		dist  int
+	}
+
+	branchDists := make([]map[string]int, len(branches))
+	for i, br := range branches {
+		joins := make(map[string]int)
+		visited := make(map[string]int) // id -> min depth seen
+		q := []queueItem{{id: br.To, depth: 0, dist: 1}}
+
+		for len(q) > 0 {
+			cur := q[0]
+			q = q[1:]
+
+			if prevDepth, seen := visited[cur.id]; seen && prevDepth <= cur.depth {
+				continue
+			}
+			visited[cur.id] = cur.depth
+
+			step := g.steps[cur.id]
+			nextDepth := cur.depth
+			if step.Type == model.StepTypeCodes.JOIN {
+				if cur.depth == 0 {
+					if prev, ok := joins[cur.id]; !ok || cur.dist < prev {
+						joins[cur.id] = cur.dist
+					}
+					// Do not traverse past a depth-0 join when searching for this fork's join.
+					continue
+				}
+				nextDepth = cur.depth - 1
+			} else if step.Type == model.StepTypeCodes.FORK {
+				nextDepth = cur.depth + 1
+			}
+
+			for _, tr := range g.outgoing[cur.id] {
+				q = append(q, queueItem{id: tr.To, depth: nextDepth, dist: cur.dist + 1})
+			}
+		}
+		branchDists[i] = joins
+	}
+
+	// Pick the JOIN present in all branches with the smallest total distance.
+	bestJoin := ""
+	bestTotal := -1
+	for joinID, d0 := range branchDists[0] {
+		total := d0
+		inAll := true
+		for i := 1; i < len(branchDists); i++ {
+			d, ok := branchDists[i][joinID]
+			if !ok {
+				inAll = false
+				break
+			}
+			total += d
+		}
+		if inAll && (bestTotal == -1 || total < bestTotal) {
+			bestJoin = joinID
+			bestTotal = total
+		}
+	}
+	return bestJoin
+}
+
 type runState struct {
-	mu   sync.Mutex
-	inst *model.WorkflowInstance
+	mu        sync.Mutex
+	inst      *model.WorkflowInstance
+	globalCtx *GlobalContext
 }
 
 func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, inst *model.WorkflowInstance) error {
-	state := &runState{inst: inst}
+	gc := newGlobalContext()
+	state := &runState{inst: inst, globalCtx: gc}
+	graph := compileGraph(def)
+	execCtx := withGlobalContext(ctx, gc)
 
-	logger.Info("workflow started: instance=%s workflow=%s version=%s", inst.Id, def.Id, def.Version)
+	logger.Info("workflow started: instance=%s workflow=%s version=%s start=%s",
+		inst.Id, def.Id, def.Version, def.StartStepId)
 
-	output, err := e.runSteps(ctx, state, def.Steps, "", cloneRawJSON(inst.Input))
+	output, _, err := e.runFrom(execCtx, state, graph, def.StartStepId, "", "", cloneRawJSON(inst.Input))
 
 	now := entity.Now()
 	state.mu.Lock()
 	inst.CompletedOn = now
 	inst.UpdatedOn = now
+	inst.Context = gc.Snapshot()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			inst.Status = model.WorkflowStatusCodes.CANCELED
@@ -225,33 +338,188 @@ func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, ins
 	return err
 }
 
-func (e *Engine) runSteps(
+// runFrom executes steps starting at startStepID until either a terminal step is reached
+// or execution arrives at stopAtJoinID. It returns the final JSON output and the ID of the
+// last step executed before stopping.
+func (e *Engine) runFrom(
 	ctx context.Context,
 	state *runState,
-	steps []model.StepDefinition,
+	graph *workflowGraph,
+	startStepID string,
+	stopAtJoinID string,
 	branch string,
 	input json.RawMessage,
-) (json.RawMessage, error) {
-	current := cloneRawJSON(input)
-	for _, step := range steps {
+) (json.RawMessage, string, error) {
+	curID := startStepID
+	curInput := cloneRawJSON(input)
+	lastStepID := ""
+
+	for curID != "" {
+		if curID == stopAtJoinID {
+			return curInput, lastStepID, nil
+		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, lastStepID, err
 		}
 
-		var err error
-		switch step.Type {
-		case model.StepTypeCodes.TASK:
-			current, err = e.runTaskStep(ctx, state, step, branch, current)
-		case model.StepTypeCodes.PARALLEL:
-			current, err = e.runParallelStep(ctx, state, step, branch, current)
-		default:
-			err = fmt.Errorf("%w: unsupported step type %d", ErrInvalidDefinition, step.Type)
+		step, ok := graph.steps[curID]
+		if !ok {
+			return nil, lastStepID, fmt.Errorf("%w: unknown step %q", ErrInvalidDefinition, curID)
 		}
-		if err != nil {
-			return nil, err
+
+		switch step.Type {
+		case model.StepTypeCodes.INITIAL:
+			now := entity.Now()
+			idx := e.recordStepStart(ctx, state, model.StepInstance{
+				StepId:    step.Id,
+				StepType:  model.StepTypeCodes.INITIAL,
+				Branch:    branch,
+				Status:    model.WorkflowStatusCodes.RUNNING,
+				Input:     cloneRawJSON(curInput),
+				StartedOn: now,
+			})
+			applySetContext(state.globalCtx, step.SetContext, curInput)
+			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
+
+			lastStepID = curID
+			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
+			if err != nil {
+				return nil, curID, err
+			}
+			curID = nextID
+
+		case model.StepTypeCodes.FINAL:
+			now := entity.Now()
+			idx := e.recordStepStart(ctx, state, model.StepInstance{
+				StepId:    step.Id,
+				StepType:  model.StepTypeCodes.FINAL,
+				Branch:    branch,
+				Status:    model.WorkflowStatusCodes.RUNNING,
+				Input:     cloneRawJSON(curInput),
+				StartedOn: now,
+			})
+			applySetContext(state.globalCtx, step.SetContext, curInput)
+			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
+			return curInput, curID, nil
+
+		case model.StepTypeCodes.TASK:
+			stepCtx := withStepConfig(ctx, graph.config, step.Config)
+			out, err := e.runTaskStep(stepCtx, state, step, branch, curInput)
+			if err != nil {
+				return nil, curID, err
+			}
+			curInput = out
+			lastStepID = curID
+
+			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
+			if err != nil {
+				return nil, curID, err
+			}
+			curID = nextID
+
+		case model.StepTypeCodes.CONDITION:
+			now := entity.Now()
+			idx := e.recordStepStart(ctx, state, model.StepInstance{
+				StepId:    step.Id,
+				StepType:  model.StepTypeCodes.CONDITION,
+				Branch:    branch,
+				Status:    model.WorkflowStatusCodes.RUNNING,
+				Input:     cloneRawJSON(curInput),
+				StartedOn: now,
+			})
+
+			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
+			finished := entity.Now()
+			if err != nil {
+				e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), 0, finished)
+				return nil, curID, err
+			}
+			applySetContext(state.globalCtx, step.SetContext, curInput)
+			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, finished)
+			logger.Info("condition evaluated: instance=%s step=%s next=%s branch=%s",
+				state.inst.Id, step.Id, nextID, branch)
+
+			lastStepID = curID
+			curID = nextID
+
+		case model.StepTypeCodes.FORK:
+			out, nextAfterJoin, joinID, err := e.runForkStep(ctx, state, graph, step, branch, curInput)
+			if err != nil {
+				return nil, curID, err
+			}
+			curInput = out
+			if joinID != "" {
+				lastStepID = joinID
+			} else {
+				lastStepID = curID
+			}
+			curID = nextAfterJoin
+
+		case model.StepTypeCodes.JOIN:
+			// Reached a JOIN that is not stopAtJoinID (e.g. a join wired outside a fork).
+			now := entity.Now()
+			idx := e.recordStepStart(ctx, state, model.StepInstance{
+				StepId:    step.Id,
+				StepType:  model.StepTypeCodes.JOIN,
+				Branch:    branch,
+				Status:    model.WorkflowStatusCodes.RUNNING,
+				Input:     cloneRawJSON(curInput),
+				StartedOn: now,
+			})
+			applySetContext(state.globalCtx, step.SetContext, curInput)
+			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
+
+			lastStepID = curID
+			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
+			if err != nil {
+				return nil, curID, err
+			}
+			curID = nextID
+
+		default:
+			return nil, curID, fmt.Errorf("%w: unsupported step type %d", ErrInvalidDefinition, step.Type)
 		}
 	}
-	return current, nil
+
+	return curInput, lastStepID, nil
+}
+
+// resolveNext evaluates outgoing transitions for stepID against output and returns the next step ID
+// (or "" if the step is terminal or no route matched).
+func (e *Engine) resolveNext(ctx context.Context, graph *workflowGraph, stepID string, output json.RawMessage) (string, error) {
+	outs := graph.outgoing[stepID]
+	if len(outs) == 0 {
+		return "", nil
+	}
+
+	// Single unconditional transition fast-path.
+	if len(outs) == 1 && strings.TrimSpace(outs[0].Condition) == "" {
+		return outs[0].To, nil
+	}
+
+	defaultTarget := ""
+	stepCfg := graph.steps[stepID].Config
+	evalCtx := withStepConfig(ctx, graph.config, stepCfg)
+	for _, tr := range outs {
+		if tr.IsDefault {
+			defaultTarget = tr.To
+			continue
+		}
+		cond := strings.TrimSpace(tr.Condition)
+		if cond == "" {
+			defaultTarget = tr.To
+			continue
+		}
+		matched, err := EvaluateCondition(evalCtx, e.registry, cond, output)
+		if err != nil {
+			return "", fmt.Errorf("evaluate transition %q -> %q (%s): %w", stepID, tr.To, cond, err)
+		}
+		if matched {
+			return tr.To, nil
+		}
+	}
+
+	return defaultTarget, nil
 }
 
 func (e *Engine) runTaskStep(
@@ -279,51 +547,107 @@ func (e *Engine) runTaskStep(
 
 	logger.Info("step started: instance=%s step=%s task=%s branch=%s", state.inst.Id, step.Id, step.Task, branch)
 
-	output, err := fn(ctx, cloneRawJSON(input))
+	// Optional pre-execution delay (context-aware).
+	if step.DelayMs > 0 {
+		if err := sleepWithContext(ctx, time.Duration(step.DelayMs)*time.Millisecond); err != nil {
+			finished := entity.Now()
+			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.CANCELED, nil, err.Error(), 0, finished)
+			return nil, fmt.Errorf("step %q (%s) delay canceled: %w", step.Id, step.Task, err)
+		}
+	}
+
+	var (
+		output     json.RawMessage
+		err        error
+		retryCount int
+	)
+	maxAttempts := 1 + step.MaxRetries
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			retryCount = attempt
+			logger.Warn("step retry: instance=%s step=%s task=%s attempt=%d/%d",
+				state.inst.Id, step.Id, step.Task, attempt, step.MaxRetries)
+			if step.RetryDelayMs > 0 {
+				if sleepErr := sleepWithContext(ctx, time.Duration(step.RetryDelayMs)*time.Millisecond); sleepErr != nil {
+					err = sleepErr
+					break
+				}
+			}
+		}
+
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if step.TimeoutMs > 0 {
+			attemptCtx, cancel = context.WithTimeout(ctx, time.Duration(step.TimeoutMs)*time.Millisecond)
+		}
+
+		output, err = fn(attemptCtx, cloneRawJSON(input))
+		if cancel != nil {
+			cancel()
+		}
+
+		if err == nil {
+			break
+		}
+		// Do not retry if the parent workflow context was canceled.
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
 	finished := entity.Now()
 
 	status := model.WorkflowStatusCodes.COMPLETED
 	errMsg := ""
 	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+		if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
 			status = model.WorkflowStatusCodes.CANCELED
 		} else {
 			status = model.WorkflowStatusCodes.FAILED
 		}
 		errMsg = err.Error()
-		logger.Error("step failed: instance=%s step=%s task=%s branch=%s error=%s",
-			state.inst.Id, step.Id, step.Task, branch, errMsg)
+		logger.Error("step failed: instance=%s step=%s task=%s branch=%s retries=%d error=%s",
+			state.inst.Id, step.Id, step.Task, branch, retryCount, errMsg)
 	} else {
-		logger.Info("step completed: instance=%s step=%s task=%s branch=%s duration_ms=%d",
-			state.inst.Id, step.Id, step.Task, branch, int64(finished-started))
+		applySetContext(state.globalCtx, step.SetContext, output)
+		logger.Info("step completed: instance=%s step=%s task=%s branch=%s retries=%d duration_ms=%d",
+			state.inst.Id, step.Id, step.Task, branch, retryCount, int64(finished-started))
 	}
 
-	e.recordStepFinish(ctx, state, idx, status, output, errMsg, finished)
+	e.recordStepFinish(ctx, state, idx, status, output, errMsg, retryCount, finished)
 	if err != nil {
 		return nil, fmt.Errorf("step %q (%s): %w", step.Id, step.Task, err)
 	}
 	return output, nil
 }
 
-func (e *Engine) runParallelStep(
+func (e *Engine) runForkStep(
 	ctx context.Context,
 	state *runState,
+	graph *workflowGraph,
 	step model.StepDefinition,
 	parentBranch string,
 	input json.RawMessage,
-) (json.RawMessage, error) {
+) (json.RawMessage, string, string, error) {
+	branches := graph.outgoing[step.Id]
+	joinID := graph.matchingJoin[step.Id]
+
 	started := entity.Now()
-	idx := e.recordStepStart(ctx, state, model.StepInstance{
+	forkIdx := e.recordStepStart(ctx, state, model.StepInstance{
 		StepId:    step.Id,
-		StepType:  model.StepTypeCodes.PARALLEL,
+		StepType:  model.StepTypeCodes.FORK,
 		Branch:    parentBranch,
 		Status:    model.WorkflowStatusCodes.RUNNING,
 		Input:     cloneRawJSON(input),
 		StartedOn: started,
 	})
 
-	logger.Info("parallel fork started: instance=%s step=%s branches=%d fail_fast=%t",
-		state.inst.Id, step.Id, len(step.Branches), step.FailFast)
+	logger.Info("parallel fork started: instance=%s step=%s branches=%d join=%s fail_fast=%t",
+		state.inst.Id, step.Id, len(branches), joinID, step.FailFast)
 
 	branchCtx := ctx
 	var cancel context.CancelFunc
@@ -335,34 +659,38 @@ func (e *Engine) runParallelStep(
 	var (
 		wg      sync.WaitGroup
 		resMu   sync.Mutex
-		outputs = make(map[string]json.RawMessage, len(step.Branches))
+		outputs = make(map[string]json.RawMessage, len(branches))
 		errs    = make([]error, 0)
 	)
 
-	for _, br := range step.Branches {
-		br := br
-		branchLabel := br.Name
+	for _, tr := range branches {
+		tr := tr
+		branchLabel := tr.To
 		if parentBranch != "" {
-			branchLabel = parentBranch + "/" + br.Name
+			branchLabel = parentBranch + "/" + tr.To
 		}
 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out, err := e.runSteps(branchCtx, state, br.Steps, branchLabel, cloneRawJSON(input))
+			out, lastID, err := e.runFrom(branchCtx, state, graph, tr.To, joinID, branchLabel, cloneRawJSON(input))
 			resMu.Lock()
 			defer resMu.Unlock()
 			if err != nil {
-				errs = append(errs, fmt.Errorf("branch %q: %w", br.Name, err))
+				errs = append(errs, fmt.Errorf("branch %q: %w", tr.To, err))
 				if step.FailFast && cancel != nil {
 					cancel()
 				}
 				return
 			}
+			key := lastID
+			if key == "" {
+				key = tr.To
+			}
 			if len(out) == 0 {
-				outputs[br.Name] = json.RawMessage("null")
+				outputs[key] = json.RawMessage("null")
 			} else {
-				outputs[br.Name] = cloneRawJSON(out)
+				outputs[key] = cloneRawJSON(out)
 			}
 		}()
 	}
@@ -389,26 +717,52 @@ func (e *Engine) runParallelStep(
 		if ctx.Err() == context.Canceled {
 			status = model.WorkflowStatusCodes.CANCELED
 		}
-		e.recordStepFinish(ctx, state, idx, status, nil, joinedErr.Error(), finished)
-		return nil, fmt.Errorf("parallel step %q: %w", step.Id, joinedErr)
+		e.recordStepFinish(ctx, state, forkIdx, status, nil, joinedErr.Error(), 0, finished)
+		return nil, "", joinID, fmt.Errorf("fork step %q: %w", step.Id, joinedErr)
 	}
 
 	joinedJSON, err := json.Marshal(outputs)
 	if err != nil {
-		e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), finished)
-		return nil, fmt.Errorf("parallel step %q join marshal: %w", step.Id, err)
+		e.recordStepFinish(ctx, state, forkIdx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), 0, finished)
+		return nil, "", joinID, fmt.Errorf("fork step %q join marshal: %w", step.Id, err)
 	}
 
-	logger.Info("parallel join completed: instance=%s step=%s duration_ms=%d",
-		state.inst.Id, step.Id, int64(finished-started))
+	applySetContext(state.globalCtx, step.SetContext, joinedJSON)
+	e.recordStepFinish(ctx, state, forkIdx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", 0, finished)
 
-	e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", finished)
-	return joinedJSON, nil
+	if joinID == "" {
+		logger.Info("parallel fork completed (no join): instance=%s step=%s duration_ms=%d",
+			state.inst.Id, step.Id, int64(finished-started))
+		return joinedJSON, "", "", nil
+	}
+
+	// Record the JOIN step execution and resolve the next transition after the join.
+	joinNow := entity.Now()
+	joinIdx := e.recordStepStart(ctx, state, model.StepInstance{
+		StepId:    joinID,
+		StepType:  model.StepTypeCodes.JOIN,
+		Branch:    parentBranch,
+		Status:    model.WorkflowStatusCodes.RUNNING,
+		Input:     cloneRawJSON(joinedJSON),
+		StartedOn: joinNow,
+	})
+	applySetContext(state.globalCtx, graph.steps[joinID].SetContext, joinedJSON)
+	e.recordStepFinish(ctx, state, joinIdx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", 0, entity.Now())
+
+	logger.Info("parallel join completed: instance=%s fork=%s join=%s duration_ms=%d",
+		state.inst.Id, step.Id, joinID, int64(finished-started))
+
+	nextID, err := e.resolveNext(ctx, graph, joinID, joinedJSON)
+	if err != nil {
+		return nil, "", joinID, err
+	}
+	return joinedJSON, nextID, joinID, nil
 }
 
 func (e *Engine) recordStepStart(ctx context.Context, state *runState, exec model.StepInstance) int {
 	state.mu.Lock()
 	state.inst.Steps = append(state.inst.Steps, exec)
+	state.inst.Context = state.globalCtx.Snapshot()
 	state.inst.UpdatedOn = entity.Now()
 	idx := len(state.inst.Steps) - 1
 	snapshot := state.inst.Clone()
@@ -428,6 +782,7 @@ func (e *Engine) recordStepFinish(
 	status model.WorkflowStatusCode,
 	output json.RawMessage,
 	errMsg string,
+	retryCount int,
 	finished entity.Timestamp,
 ) {
 	state.mu.Lock()
@@ -435,8 +790,10 @@ func (e *Engine) recordStepFinish(
 	step.Status = status
 	step.Output = cloneRawJSON(output)
 	step.Error = errMsg
+	step.RetryCount = retryCount
 	step.CompletedOn = finished
 	step.DurationMs = int64(finished - step.StartedOn)
+	state.inst.Context = state.globalCtx.Snapshot()
 	state.inst.UpdatedOn = finished
 	snapshot := state.inst.Clone()
 	state.mu.Unlock()
@@ -444,6 +801,58 @@ func (e *Engine) recordStepFinish(
 	if err := e.instances.SaveInstance(context.WithoutCancel(ctx), snapshot); err != nil {
 		logger.Warn("failed to persist step completion: instance=%s step=%s error=%s",
 			state.inst.Id, step.StepId, err.Error())
+	}
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// applySetContext evaluates a step's SetContext directives against its JSON output
+// and writes the resolved values to the workflow's GlobalContext.
+// A string value equal to "$" stores the entire parsed output; a string starting with "$."
+// extracts that dot-path from the output JSON; any other value is stored literally.
+func applySetContext(gc *GlobalContext, directives entity.Json, output json.RawMessage) {
+	if gc == nil || len(directives) == 0 {
+		return
+	}
+	var parsed any
+	parsedReady := false
+	ensureParsed := func() any {
+		if !parsedReady {
+			parsedReady = true
+			if len(output) > 0 {
+				_ = json.Unmarshal(output, &parsed)
+			}
+		}
+		return parsed
+	}
+
+	for key, expr := range directives {
+		if s, ok := expr.(string); ok {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "$" {
+				gc.Set(key, ensureParsed())
+				continue
+			}
+			if strings.HasPrefix(trimmed, "$.") {
+				if val, found := lookupPath(ensureParsed(), trimmed[2:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			}
+		}
+		gc.Set(key, expr)
 	}
 }
 
