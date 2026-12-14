@@ -29,12 +29,42 @@ body {
 
 .f-external-item-preview {
   z-index: 9999 !important;
+  width: auto !important;
+  height: auto !important;
   background: #ffffff;
   border: 1px solid #3b82f6;
   border-radius: 10px;
-  padding: 7px 10px;
+  padding: 6px 11px !important;
+  gap: 8px !important;
   font-size: 12px;
   font-weight: 600;
   color: #0f172a;
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+
+.f-external-item-preview .palette-label {
+  display: inline !important;
+}
+
+/* Foblex Call-Center Orthogonal Segment Connections */
+.f-connection path.f-connection-path {
+  stroke: #94a3b8;
+  stroke-width: 1.85px;
+  transition: stroke 0.15s;
+}
+
+.f-connection:hover path.f-connection-path {
+  stroke: #475569;
+  stroke-width: 2.2px;
+}
+
+.f-connection.f-selected path.f-connection-path {
+  stroke: #2563eb;
+  stroke-width: 2.5px;
+}
+
+.f-connection-for-create path.f-connection-path {
+  stroke: #3b82f6;
+  stroke-width: 2px;
+  stroke-dasharray: 5 4;
 }

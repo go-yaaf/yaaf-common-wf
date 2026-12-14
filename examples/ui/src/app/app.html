@@ -11,16 +11,20 @@
         <f-circle-pattern />
       </f-background>
 
+      <f-line-alignment [fAlignThreshold]="8" />
+
       <f-canvas fZoom>
-        <f-connection-for-create fType="bezier" fBehavior="fixed" />
+        <f-connection-for-create fType="segment" fBehavior="fixed" [fRadius]="8" [fOffset]="20" />
 
         @for (edge of edges(); track edge.id) {
           <f-connection
             [fConnectionId]="edge.id"
             [fOutputId]="'out-' + edge.transition.from"
             [fInputId]="'in-' + edge.transition.to"
-            fType="bezier"
+            fType="segment"
             fBehavior="fixed"
+            [fRadius]="8"
+            [fOffset]="20"
           >
             <svg viewBox="0 0 10 10" fMarker [type]="'end'" [height]="8" [width]="8" [refX]="7" [refY]="5">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
@@ -48,11 +52,13 @@
             class="wf-node-host"
           >
             @if (node.step.type === STEP_TYPE.INITIAL) {
-              <!-- Initial Step: Hollow circle with trigger icon inside, output port only -->
+              <!-- Initial Step: Hollow circle with trigger icon inside, bottom output port -->
               <div
                 class="circle-node-wrap"
                 [class.circle-selected]="selectedStepId() === node.step.id"
               >
+                <div class="circle-caption circle-caption-top">{{ node.step.name || node.step.id }}</div>
+                <div class="circle-sub circle-sub-top">{{ triggerTypeLabel(node.step.trigger) }}</div>
                 <div
                   class="circle-initial"
                   [class.trigger-manual]="(node.step.trigger ?? TRIGGER_TYPE.MANUAL) === TRIGGER_TYPE.MANUAL"
@@ -82,16 +88,14 @@
                     fNodeOutput
                     [fOutputId]="'out-' + node.step.id"
                     [fOutputMultiple]="true"
-                    fOutputConnectableSide="right"
+                    fOutputConnectableSide="bottom"
                     class="node-port port-out"
                     title="Drag to connect"
                   ></div>
                 </div>
-                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
-                <div class="circle-sub">{{ triggerTypeLabel(node.step.trigger) }}</div>
               </div>
             } @else if (node.step.type === STEP_TYPE.FINAL) {
-              <!-- Final Step: Full solid green circle, input port only -->
+              <!-- Final Step: Full solid green circle, top input port only -->
               <div
                 class="circle-node-wrap"
                 [class.circle-selected]="selectedStepId() === node.step.id"
@@ -105,7 +109,7 @@
                   <div
                     fNodeInput
                     [fInputId]="'in-' + node.step.id"
-                    fInputConnectableSide="left"
+                    fInputConnectableSide="top"
                     class="node-port port-in"
                     title="Connect input"
                   ></div>
@@ -113,7 +117,7 @@
                 <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
               </div>
             } @else if (node.step.type === STEP_TYPE.FORK) {
-              <!-- Fork Step: Half-circle (arching input left -> straight fan-out edge right) -->
+              <!-- Fork Step: Top-to-Bottom half-circle (arching input top -> straight fan-out edge bottom) -->
               <div
                 class="circle-node-wrap"
                 [class.circle-selected]="selectedStepId() === node.step.id"
@@ -127,7 +131,7 @@
                   <div
                     fNodeInput
                     [fInputId]="'in-' + node.step.id"
-                    fInputConnectableSide="left"
+                    fInputConnectableSide="top"
                     class="node-port port-in"
                     title="Fork input"
                   ></div>
@@ -135,15 +139,15 @@
                     fNodeOutput
                     [fOutputId]="'out-' + node.step.id"
                     [fOutputMultiple]="true"
-                    fOutputConnectableSide="right"
+                    fOutputConnectableSide="bottom"
                     class="node-port port-out"
                     title="Fan out to parallel branches"
                   ></div>
+                  <div class="gate-side-label">{{ node.step.name || node.step.id }}</div>
                 </div>
-                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
               </div>
             } @else if (node.step.type === STEP_TYPE.JOIN) {
-              <!-- Join Step: Half-circle (straight fan-in edge left -> arching output right) -->
+              <!-- Join Step: Top-to-Bottom half-circle (straight fan-in edge top -> arching output bottom) -->
               <div
                 class="circle-node-wrap"
                 [class.circle-selected]="selectedStepId() === node.step.id"
@@ -157,7 +161,7 @@
                   <div
                     fNodeInput
                     [fInputId]="'in-' + node.step.id"
-                    fInputConnectableSide="left"
+                    fInputConnectableSide="top"
                     class="node-port port-in"
                     title="Fan in from branches"
                   ></div>
@@ -166,16 +170,22 @@
                     fNodeOutput
                     [fOutputId]="'out-' + node.step.id"
                     [fOutputMultiple]="true"
-                    fOutputConnectableSide="right"
+                    fOutputConnectableSide="bottom"
                     class="node-port port-out"
                     title="Join output"
                   ></div>
+                  <div class="gate-side-label">{{ node.step.name || node.step.id }}</div>
                 </div>
-                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
               </div>
             } @else {
               <div
                 class="ai-node node-task"
+                [class.cat-http]="taskCategoryClass(node.step.task) === 'cat-http'"
+                [class.cat-smtp]="taskCategoryClass(node.step.task) === 'cat-smtp'"
+                [class.cat-map]="taskCategoryClass(node.step.task) === 'cat-map'"
+                [class.cat-template]="taskCategoryClass(node.step.task) === 'cat-template'"
+                [class.cat-notify]="taskCategoryClass(node.step.task) === 'cat-notify'"
+                [class.cat-custom]="taskCategoryClass(node.step.task) === 'cat-custom'"
                 [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
                 [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
                 [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
@@ -184,7 +194,7 @@
                 <div
                   fNodeInput
                   [fInputId]="'in-' + node.step.id"
-                  fInputConnectableSide="left"
+                  fInputConnectableSide="top"
                   class="node-port port-in"
                   title="Input port"
                 ></div>
@@ -193,14 +203,11 @@
                   <div class="ai-node-icon">{{ stepIcon(node.step) }}</div>
                   <div class="ai-node-meta">
                     <div class="ai-node-title">{{ node.step.name || node.step.id }}</div>
-                    <div class="ai-node-kind">
-                      @if (node.step.type === STEP_TYPE.TASK) {
-                        {{ taskDisplayLabel(node.step.task) }}
-                      } @else {
-                        {{ stepTypeLabel(node.step.type) }}
-                      }
-                    </div>
+                    <div class="ai-node-kind">{{ node.step.id }}</div>
                   </div>
+                  @if (node.step.type === STEP_TYPE.TASK) {
+                    <span class="cc-kind-pill">{{ taskDisplayLabel(node.step.task) }}</span>
+                  }
                 </div>
 
                 @if (
@@ -233,7 +240,7 @@
                   fNodeOutput
                   [fOutputId]="'out-' + node.step.id"
                   [fOutputMultiple]="true"
-                  fOutputConnectableSide="right"
+                  fOutputConnectableSide="bottom"
                   class="node-port port-out"
                   title="Drag to connect"
                 ></div>
@@ -267,6 +274,8 @@
     </div>
 
     <div class="bar-group">
+      <button class="icon-btn" (click)="autoLayout()" title="Arrange workflow top-to-bottom">Auto Layout</button>
+      <button class="icon-btn" (click)="fitToScreen()" title="Fit workflow to screen">Fit</button>
       <button class="icon-btn" (click)="validate()">Validate</button>
       <button class="icon-btn" (click)="exportJSON()">Export</button>
       <button class="icon-btn btn-primary" (click)="save()">Save</button>
@@ -281,14 +290,36 @@
     </div>
   }
 
-  <!-- Floating Left Palette Panel -->
-  <aside class="floating-panel panel-left">
-    <div class="panel-title">Components</div>
+  <!-- Minimizable Floating Component Dock (Call-Center style) -->
+  <aside class="floating-panel panel-left" [class.minimized]="!paletteExpanded()">
+    <div class="dock-header">
+      @if (paletteExpanded()) {
+        <span class="panel-title-inline">Components</span>
+      }
+      <button
+        type="button"
+        class="dock-toggle-btn"
+        (click)="togglePalette()"
+        [title]="paletteExpanded() ? 'Minimize components' : 'Expand components'"
+      >
+        @if (paletteExpanded()) {
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        } @else {
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        }
+      </button>
+    </div>
 
     <div class="palette-scroll">
       @if (lifecyclePalette().length > 0) {
         <div class="palette-group">
-          <div class="group-label">Start &amp; End</div>
+          @if (paletteExpanded()) {
+            <div class="group-label">Start &amp; End</div>
+          }
           @for (item of lifecyclePalette(); track item.label) {
             <div
               class="palette-card"
@@ -296,19 +327,29 @@
               [class.node-final]="item.type === STEP_TYPE.FINAL"
               fExternalItem
               [fData]="item"
+              [attr.data-tooltip]="item.label"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
-                @if (item.type === STEP_TYPE.FORK) {
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
+                @if (item.type === STEP_TYPE.INITIAL && item.trigger === TRIGGER_TYPE.ENTITY_CHANGE) {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <ellipse cx="12" cy="5" rx="7" ry="3"></ellipse>
+                    <path d="M5 5v6c0 1.66 3.13 3 7 3s7-1.34 7-3V5"></path>
+                    <path d="M5 11v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"></path>
                   </svg>
-                } @else if (item.type === STEP_TYPE.JOIN) {
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                } @else if (item.type === STEP_TYPE.INITIAL && item.trigger === TRIGGER_TYPE.TIME) {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <polyline points="12 7 12 12 15.5 14"></polyline>
+                  </svg>
+                } @else if (item.type === STEP_TYPE.INITIAL) {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <polygon points="7,5 19,12 7,19"></polygon>
                   </svg>
                 } @else {
-                  {{ paletteIcon(item) }}
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="12" r="6"></circle>
+                  </svg>
                 }
               </span>
               <span class="palette-label">{{ item.label }}</span>
@@ -318,8 +359,13 @@
       }
 
       @if (controlPalette().length > 0) {
+        @if (!paletteExpanded()) {
+          <div class="dock-divider"></div>
+        }
         <div class="palette-group">
-          <div class="group-label">Flow Control</div>
+          @if (paletteExpanded()) {
+            <div class="group-label">Flow Control</div>
+          }
           @for (item of controlPalette(); track item.label) {
             <div
               class="palette-card"
@@ -327,19 +373,18 @@
               [class.node-join]="item.type === STEP_TYPE.JOIN"
               fExternalItem
               [fData]="item"
+              [attr.data-tooltip]="item.label"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
                 @if (item.type === STEP_TYPE.FORK) {
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
-                  </svg>
-                } @else if (item.type === STEP_TYPE.JOIN) {
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                    <path d="M 3 17 A 9 9 0 0 1 21 17 Z" />
                   </svg>
                 } @else {
-                  {{ paletteIcon(item) }}
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 3 7 A 9 9 0 0 0 21 7 Z" />
+                  </svg>
                 }
               </span>
               <span class="palette-label">{{ item.label }}</span>
@@ -349,23 +394,57 @@
       }
 
       @if (builtinPalette().length > 0) {
+        @if (!paletteExpanded()) {
+          <div class="dock-divider"></div>
+        }
         <div class="palette-group">
-          <div class="group-label">Tasks</div>
+          @if (paletteExpanded()) {
+            <div class="group-label">Tasks</div>
+          }
           @for (item of builtinPalette(); track item.label) {
             <div
               class="palette-card node-task"
+              [class.cat-http]="taskCategoryClass(item.task) === 'cat-http'"
+              [class.cat-smtp]="taskCategoryClass(item.task) === 'cat-smtp'"
+              [class.cat-map]="taskCategoryClass(item.task) === 'cat-map'"
+              [class.cat-template]="taskCategoryClass(item.task) === 'cat-template'"
+              [class.cat-notify]="taskCategoryClass(item.task) === 'cat-notify'"
+              [class.cat-custom]="taskCategoryClass(item.task) === 'cat-custom'"
               fExternalItem
               [fData]="item"
+              [attr.data-tooltip]="item.label"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
-                @if (item.type === STEP_TYPE.FORK) {
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
+                @if (item.task === 'http.request') {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"></path>
                   </svg>
-                } @else if (item.type === STEP_TYPE.JOIN) {
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                } @else if (item.task === 'smtp.send') {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                    <polyline points="3 7 12 13 21 7"></polyline>
+                  </svg>
+                } @else if (item.task === 'json.map') {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="4" y1="7" x2="20" y2="7"></line>
+                    <line x1="4" y1="12" x2="20" y2="12"></line>
+                    <line x1="4" y1="17" x2="20" y2="17"></line>
+                    <circle cx="9" cy="7" r="2"></circle>
+                    <circle cx="15" cy="12" r="2"></circle>
+                    <circle cx="10" cy="17" r="2"></circle>
+                  </svg>
+                } @else if (item.task === 'template.render') {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="16 18 22 12 16 6"></polyline>
+                    <polyline points="8 6 2 12 8 18"></polyline>
+                  </svg>
+                } @else if (item.task?.startsWith('notify.')) {
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
                   </svg>
                 } @else {
                   {{ paletteIcon(item) }}
@@ -1013,7 +1092,7 @@
 
   <!-- Floating Bottom Run & Monitor Drawer -->
   @if (runDrawerOpen()) {
-    <section class="floating-drawer">
+    <section class="floating-drawer" [class.drawer-expanded-left]="paletteExpanded()">
       <div class="drawer-head">
         <strong>Run &amp; Execution Monitor</strong>
         <div class="bar-group">

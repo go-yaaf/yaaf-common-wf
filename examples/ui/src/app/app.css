@@ -212,38 +212,101 @@ f-flow {
 
 .panel-left {
   left: 14px;
-  width: 236px;
-  padding: 12px;
+  top: 76px;
+  bottom: auto;
+  max-height: calc(100vh - 92px);
+  width: 218px;
+  padding: 10px;
+  transition: width 0.18s ease;
+}
+
+.panel-left.minimized {
+  width: 54px;
+  padding: 8px 7px;
+  overflow: visible;
+}
+
+.panel-left.minimized .palette-scroll {
+  overflow: visible;
+  padding-right: 0;
+}
+
+.dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.panel-left.minimized .dock-header {
+  justify-content: center;
+}
+
+.dock-toggle-btn {
+  width: 32px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: #475569;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.dock-toggle-btn:hover {
+  background: #f1f5f9;
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.dock-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 4px;
+}
+
+.panel-left.minimized .palette-group {
+  margin-bottom: 0;
+}
+
+.panel-left.minimized .palette-card {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin: 0 auto 6px;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+.panel-left.minimized .palette-label {
+  display: none;
+}
+
+.panel-left.minimized .palette-card:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
+  z-index: 50;
 }
 
 .panel-right {
   right: 14px;
   width: 296px;
   padding: 12px 14px;
-}
-
-.panel-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--text);
-  margin-bottom: 8px;
-}
-
-.palette-search {
-  width: 100%;
-  background: #f8fafc;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-size: 12px;
-  color: var(--text);
-  margin-bottom: 10px;
-  outline: none;
-}
-
-.palette-search:focus {
-  border-color: var(--accent);
-  background: #ffffff;
 }
 
 .palette-scroll,
@@ -310,13 +373,14 @@ f-flow {
   text-overflow: ellipsis;
 }
 
-/* AI-Builder Node Cards */
+/* Call-Center Node Cards */
 .ai-node {
   position: relative;
-  width: 232px;
+  width: 240px;
   background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 14px;
+  border: 1.5px solid #dfe5ef;
+  border-top-width: 3.5px;
+  border-radius: 12px;
   box-shadow: var(--shadow-node);
   cursor: move;
   user-select: none;
@@ -349,6 +413,71 @@ f-flow {
   font-size: 15px;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.cc-kind-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #475569;
+  flex-shrink: 0;
+}
+
+/* Call-Center Category Accents */
+.ai-node.cat-http {
+  border-top-color: #4f46e5;
+}
+.cat-http .ai-node-icon,
+.cat-http .palette-icon {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.ai-node.cat-smtp {
+  border-top-color: #0284c7;
+}
+.cat-smtp .ai-node-icon,
+.cat-smtp .palette-icon {
+  background: #e0f2fe;
+  color: #0284c7;
+}
+
+.ai-node.cat-map {
+  border-top-color: #7c3aed;
+}
+.cat-map .ai-node-icon,
+.cat-map .palette-icon {
+  background: #f3e8ff;
+  color: #7c3aed;
+}
+
+.ai-node.cat-template {
+  border-top-color: #d97706;
+}
+.cat-template .ai-node-icon,
+.cat-template .palette-icon {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.ai-node.cat-notify {
+  border-top-color: #db2777;
+}
+.cat-notify .ai-node-icon,
+.cat-notify .palette-icon {
+  background: #fce7f3;
+  color: #be185d;
+}
+
+.ai-node.cat-custom {
+  border-top-color: #475569;
+}
+.cat-custom .ai-node-icon,
+.cat-custom .palette-icon {
+  background: #f1f5f9;
+  color: #334155;
 }
 
 /* Step Type Color Tokens */
@@ -392,7 +521,8 @@ f-flow {
   align-items: center;
   cursor: move;
   user-select: none;
-  width: 96px;
+  width: 64px;
+  overflow: visible;
 }
 
 .circle-initial {
@@ -441,11 +571,11 @@ f-flow {
   transition: box-shadow 0.15s, transform 0.15s;
 }
 
-/* Fork (arching input left, flat fan-out right) & Join (flat fan-in left, arching output right) half-circles */
+/* Fork (arching input top, flat fan-out bottom) & Join (flat fan-in top, arching output bottom) half-circles */
 .gate-half {
   position: relative;
-  width: 32px;
-  height: 64px;
+  width: 64px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -454,14 +584,14 @@ f-flow {
 }
 
 .gate-fork {
-  border-radius: 32px 0 0 32px;
+  border-radius: 32px 32px 0 0;
   background: #ecfdf5;
   border: 3px solid #059669;
   color: #059669;
 }
 
 .gate-join {
-  border-radius: 0 32px 32px 0;
+  border-radius: 0 0 32px 32px;
   background: #f0fdfa;
   border: 3px solid #0d9488;
   color: #0d9488;
@@ -470,18 +600,22 @@ f-flow {
 .gate-mode-tag {
   font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.3px;
-  padding-right: 3px;
+  letter-spacing: 0.4px;
+  padding-bottom: 3px;
   pointer-events: none;
   user-select: none;
 }
 
-.gate-half .port-in {
-  left: -9px;
-}
-
-.gate-half .port-out {
-  right: -9px;
+.gate-side-label {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .circle-selected .circle-initial,
@@ -497,15 +631,25 @@ f-flow {
   color: var(--text);
   text-align: center;
   white-space: nowrap;
-  max-width: 120px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.circle-caption-top {
+  margin-top: 0;
+  margin-bottom: 2px;
 }
 
 .circle-sub {
   font-size: 10px;
   color: var(--text-muted);
   text-align: center;
+  white-space: nowrap;
+}
+
+.circle-sub-top {
+  margin-bottom: 6px;
 }
 
 .trigger-config-card {
@@ -562,15 +706,6 @@ f-flow {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.pill-start {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: #dbeafe;
-  color: #1d4ed8;
 }
 
 .ai-node-chips {
@@ -693,17 +828,21 @@ f-flow {
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22), var(--shadow-node);
 }
 
-/* Ring Ports */
+/* Top & Bottom Ring Ports (Top-to-Bottom flow) */
 .node-port {
   position: absolute;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  margin-top: -6px;
+  left: 50%;
+  top: auto;
+  right: auto;
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  margin-top: 0;
   border-radius: 50%;
   background: #ffffff;
   border: 2.5px solid #94a3b8;
   cursor: crosshair;
+  z-index: 5;
   transition: border-color 0.15s, transform 0.15s;
 }
 
@@ -713,11 +852,33 @@ f-flow {
 }
 
 .port-in {
-  left: -6px;
+  top: -6px;
 }
 
 .port-out {
-  right: -6px;
+  bottom: -6px;
+}
+
+.ai-node .port-in {
+  top: -7.5px;
+}
+
+.circle-initial .port-out {
+  bottom: -8px;
+}
+
+.circle-final .port-in {
+  top: -7.5px;
+}
+
+.gate-half .port-in {
+  top: -8.5px;
+  left: 50%;
+}
+
+.gate-half .port-out {
+  bottom: -8.5px;
+  left: 50%;
 }
 
 /* Edge Pills */
@@ -881,7 +1042,7 @@ f-flow {
 /* Floating Bottom Run Drawer */
 .floating-drawer {
   position: absolute;
-  left: 264px;
+  left: 82px;
   right: 324px;
   bottom: 14px;
   height: 222px;
@@ -893,6 +1054,11 @@ f-flow {
   border-radius: 14px;
   box-shadow: var(--shadow-float);
   overflow: hidden;
+  transition: left 0.18s ease;
+}
+
+.floating-drawer.drawer-expanded-left {
+  left: 246px;
 }
 
 .drawer-head {

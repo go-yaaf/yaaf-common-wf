@@ -125,6 +125,9 @@ export class App implements OnInit {
     this.paletteItems().filter((p) => p.category === 'builtin'),
   );
 
+  // Component dock expanded/minimized state (minimized icon rail by default, Call-Center style)
+  protected readonly paletteExpanded = signal<boolean>(false);
+
   // Active workflow state
   protected readonly workflow = signal<WorkflowDefinition>(this.createBlankWorkflow());
   protected readonly isNewWorkflow = signal<boolean>(true);
@@ -135,7 +138,7 @@ export class App implements OnInit {
     const pos = this.positions();
     return wf.steps.map((step, idx) => ({
       step,
-      position: pos[step.id] ?? { x: 80 + idx * 260, y: 140 },
+      position: pos[step.id] ?? { x: 400, y: 90 + idx * 144 },
     }));
   });
 
@@ -244,7 +247,7 @@ export class App implements OnInit {
     const autoLayout = this.computeAutoLayout(copy);
     const mergedPositions: Record<string, NodePosition> = {};
     for (const s of copy.steps) {
-      mergedPositions[s.id] = savedLayout[s.id] ?? autoLayout[s.id] ?? { x: 100, y: 120 };
+      mergedPositions[s.id] = savedLayout[s.id] ?? autoLayout[s.id] ?? { x: 400, y: 100 };
     }
 
     this.workflow.set(copy);
@@ -278,9 +281,13 @@ export class App implements OnInit {
     this.addStepAtPosition(item, pos);
   }
 
+  protected togglePalette(): void {
+    this.paletteExpanded.update((v) => !v);
+  }
+
   protected onPaletteClick(item: PaletteItem): void {
     const count = this.workflow().steps.length;
-    this.addStepAtPosition(item, { x: 100 + (count % 4) * 260, y: 100 + Math.floor(count / 4) * 160 });
+    this.addStepAtPosition(item, { x: 380 + (count % 3) * 280, y: 100 + Math.floor(count / 3) * 144 });
   }
 
   private addStepAtPosition(item: PaletteItem, pos: NodePosition): void {
@@ -711,6 +718,22 @@ export class App implements OnInit {
     }
   }
 
+  protected taskCategoryClass(taskName?: string): string {
+    switch (taskName) {
+      case 'http.request':
+        return 'cat-http';
+      case 'smtp.send':
+        return 'cat-smtp';
+      case 'json.map':
+        return 'cat-map';
+      case 'template.render':
+        return 'cat-template';
+      default:
+        if (taskName?.startsWith('notify.')) return 'cat-notify';
+        return 'cat-custom';
+    }
+  }
+
   protected stepIcon(step: StepDefinition): string {
     switch (step.type) {
       case STEP_TYPE.INITIAL:
@@ -720,9 +743,9 @@ export class App implements OnInit {
       case STEP_TYPE.FINAL:
         return '●';
       case STEP_TYPE.FORK:
-        return '◖';
+        return '⌢';
       case STEP_TYPE.JOIN:
-        return '◗';
+        return '⌣';
       default:
         if (step.task?.startsWith('http.')) return '⇄';
         if (step.task?.startsWith('smtp.')) return '✉';
@@ -930,14 +953,20 @@ export class App implements OnInit {
       byLevel.set(l, [...(byLevel.get(l) ?? []), s.id]);
     }
 
-    const xSpacing = 270;
-    const ySpacing = 140;
+    const stepMap = new Map(def.steps.map((s) => [s.id, s]));
+    const stepWidth = (id: string) =>
+      stepMap.get(id)?.type === STEP_TYPE.TASK ? 240 : 64;
+
+    const centerXBase = 520;
+    const xSpacing = 290;
+    const ySpacing = 144;
     for (const [lvl, ids] of byLevel.entries()) {
-      const totalHeight = (ids.length - 1) * ySpacing;
+      const totalSpan = (ids.length - 1) * xSpacing;
       ids.forEach((id, idx) => {
+        const cx = centerXBase - totalSpan / 2 + idx * xSpacing;
         out[id] = {
-          x: 80 + lvl * xSpacing,
-          y: 220 - totalHeight / 2 + idx * ySpacing,
+          x: Math.round(cx - stepWidth(id) / 2),
+          y: 88 + lvl * ySpacing,
         };
       });
     }
