@@ -19,9 +19,13 @@ import {
 } from '@foblex/flow';
 
 import {
+  HttpTaskConfig,
+  HttpVerb,
+  JoinMode,
   NodePosition,
   PaletteItem,
   STEP_TYPE,
+  SmtpTaskConfig,
   StepDefinition,
   StepTypeCode,
   TRIGGER_TYPE,
@@ -69,7 +73,6 @@ export class App implements OnInit {
   // Catalog & workflow list
   protected readonly workflows = signal<WorkflowDefinition[]>([]);
   protected readonly availableTasks = signal<string[]>([]);
-  protected readonly paletteQuery = signal<string>('');
   protected readonly paletteItems = computed<PaletteItem[]>(() => {
     const lifecycle: PaletteItem[] = [
       {
@@ -98,7 +101,6 @@ export class App implements OnInit {
     const controls: PaletteItem[] = [
       { label: 'Fork', type: STEP_TYPE.FORK, category: 'control', badge: 'FORK' },
       { label: 'Join', type: STEP_TYPE.JOIN, category: 'control', badge: 'JOIN' },
-      { label: 'Condition', type: STEP_TYPE.CONDITION, category: 'control', badge: 'COND' },
     ];
     const taskItems: PaletteItem[] = this.availableTasks()
       .filter((name) => !name.startsWith('demo.'))
@@ -109,12 +111,7 @@ export class App implements OnInit {
         category: 'builtin',
         badge: 'TASK',
       }));
-    const q = this.paletteQuery().trim().toLowerCase();
-    const all = [...lifecycle, ...controls, ...taskItems];
-    if (!q) return all;
-    return all.filter(
-      (i) => i.label.toLowerCase().includes(q) || i.badge.toLowerCase().includes(q),
-    );
+    return [...lifecycle, ...controls, ...taskItems];
   });
 
   protected readonly lifecyclePalette = computed(() =>
@@ -171,6 +168,12 @@ export class App implements OnInit {
   protected readonly wfConfigText = signal<string>('{}');
   protected readonly stepConfigText = signal<string>('{}');
   protected readonly stepSetContextText = signal<string>('{}');
+  protected readonly httpHeaderRows = signal<{ key: string; value: string }[]>([]);
+  protected readonly httpVerbs: HttpVerb[] = ['GET', 'POST', 'PUT', 'DELETE'];
+  protected readonly smtpToText = signal<string>('');
+  protected readonly smtpCcText = signal<string>('');
+  protected readonly smtpBccText = signal<string>('');
+  protected readonly smtpContentTypes: string[] = ['text/plain', 'text/html'];
 
   // Toast / status banner
   protected readonly toast = signal<{ kind: 'ok' | 'err' | 'info'; message: string } | null>(null);
@@ -326,8 +329,19 @@ export class App implements OnInit {
             config: this.defaultTriggerConfig(item.trigger ?? TRIGGER_TYPE.MANUAL),
           }
         : {}),
-      ...(item.type === STEP_TYPE.TASK ? { task: item.task ?? this.availableTasks()[0] ?? 'json.map' } : {}),
+      ...(item.type === STEP_TYPE.TASK
+        ? {
+            task: item.task ?? this.availableTasks()[0] ?? 'json.map',
+            ...(item.task === 'http.request'
+              ? { httpConfig: this.defaultHttpConfig() }
+              : {}),
+            ...(item.task === 'smtp.send'
+              ? { smtpConfig: this.defaultSmtpConfig() }
+              : {}),
+          }
+        : {}),
       ...(item.type === STEP_TYPE.FORK ? { failFast: true } : {}),
+      ...(item.type === STEP_TYPE.JOIN ? { joinMode: 'ALL' as JoinMode } : {}),
     };
 
     const nextWf: WorkflowDefinition = {
@@ -444,6 +458,120 @@ export class App implements OnInit {
     const step = this.workflow().steps.find((s) => s.id === id);
     this.stepConfigText.set(JSON.stringify(step?.config ?? {}, null, 2));
     this.stepSetContextText.set(JSON.stringify(step?.setContext ?? {}, null, 2));
+    const headers = step?.httpConfig?.headers ?? {};
+    this.httpHeaderRows.set(
+      Object.entries(headers).map(([key, value]) => ({ key, value })),
+    );
+    this.smtpToText.set((step?.smtpConfig?.to ?? []).join(', '));
+    this.smtpCcText.set((step?.smtpConfig?.cc ?? []).join(', '));
+    this.smtpBccText.set((step?.smtpConfig?.bcc ?? []).join(', '));
+  }
+
+  protected hasDedicatedConfig(step: StepDefinition): boolean {
+    return (
+      step.type === STEP_TYPE.TASK &&
+      (step.task === 'http.request' || step.task === 'smtp.send')
+    );
+  }
+
+  protected defaultHttpConfig(): HttpTaskConfig {
+    return {
+      verb: 'GET',
+      endpoint: '',
+      headers: {},
+      body: '',
+      failOnErrorStatus: false,
+    };
+  }
+
+  protected defaultSmtpConfig(): SmtpTaskConfig {
+    return {
+      host: '',
+      port: 587,
+      user: '',
+      password: '',
+      useTls: false,
+      insecureSkipVerify: false,
+      from: '',
+      to: [],
+      cc: [],
+      bcc: [],
+      subject: '',
+      body: '',
+      contentType: 'text/plain',
+    };
+  }
+
+  protected onStepTaskChange(taskName: string): void {
+    const step = this.selectedStep();
+    if (!step) return;
+    if (taskName === 'http.request' && !step.httpConfig) {
+      this.updateSelectedStep({ task: taskName, httpConfig: this.defaultHttpConfig() });
+      this.httpHeaderRows.set([]);
+      return;
+    }
+    if (taskName === 'smtp.send' && !step.smtpConfig) {
+      this.updateSelectedStep({ task: taskName, smtpConfig: this.defaultSmtpConfig() });
+      this.smtpToText.set('');
+      this.smtpCcText.set('');
+      this.smtpBccText.set('');
+      return;
+    }
+    this.updateSelectedStep({ task: taskName });
+  }
+
+  protected updateSmtpConfig(patch: Partial<SmtpTaskConfig>): void {
+    const step = this.selectedStep();
+    if (!step) return;
+    const current = step.smtpConfig ?? this.defaultSmtpConfig();
+    this.updateSelectedStep({ smtpConfig: { ...current, ...patch } });
+  }
+
+  protected updateSmtpAddresses(field: 'to' | 'cc' | 'bcc', raw: string): void {
+    if (field === 'to') this.smtpToText.set(raw);
+    if (field === 'cc') this.smtpCcText.set(raw);
+    if (field === 'bcc') this.smtpBccText.set(raw);
+    const parsed = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    this.updateSmtpConfig({ [field]: parsed });
+  }
+
+  protected updateHttpConfig(patch: Partial<HttpTaskConfig>): void {
+    const step = this.selectedStep();
+    if (!step) return;
+    const current = step.httpConfig ?? this.defaultHttpConfig();
+    this.updateSelectedStep({ httpConfig: { ...current, ...patch } });
+  }
+
+  protected addHttpHeader(): void {
+    this.httpHeaderRows.update((rows) => [...rows, { key: '', value: '' }]);
+  }
+
+  protected updateHttpHeader(index: number, field: 'key' | 'value', val: string): void {
+    const nextRows = this.httpHeaderRows().map((row, i) =>
+      i === index ? { ...row, [field]: val } : row,
+    );
+    this.httpHeaderRows.set(nextRows);
+    this.syncHttpHeaders(nextRows);
+  }
+
+  protected removeHttpHeader(index: number): void {
+    const nextRows = this.httpHeaderRows().filter((_, i) => i !== index);
+    this.httpHeaderRows.set(nextRows);
+    this.syncHttpHeaders(nextRows);
+  }
+
+  private syncHttpHeaders(rows: { key: string; value: string }[]): void {
+    const headers: Record<string, string> = {};
+    for (const r of rows) {
+      const k = r.key.trim();
+      if (k) {
+        headers[k] = r.value;
+      }
+    }
+    this.updateHttpConfig({ headers });
   }
 
   protected selectEdge(index: number): void {
@@ -592,11 +720,9 @@ export class App implements OnInit {
       case STEP_TYPE.FINAL:
         return '●';
       case STEP_TYPE.FORK:
-        return '⑂';
+        return '◖';
       case STEP_TYPE.JOIN:
-        return '⑃';
-      case STEP_TYPE.CONDITION:
-        return '◇';
+        return '◗';
       default:
         if (step.task?.startsWith('http.')) return '⇄';
         if (step.task?.startsWith('smtp.')) return '✉';
@@ -732,8 +858,6 @@ export class App implements OnInit {
         return 'node-fork';
       case STEP_TYPE.JOIN:
         return 'node-join';
-      case STEP_TYPE.CONDITION:
-        return 'node-condition';
       default:
         return 'node-task';
     }

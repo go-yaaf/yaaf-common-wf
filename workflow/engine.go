@@ -188,6 +188,7 @@ type workflowGraph struct {
 	config       entity.Json
 	steps        map[string]model.StepDefinition
 	outgoing     map[string][]model.Transition
+	incoming     map[string][]model.Transition
 	matchingJoin map[string]string // forkStepID -> matching joinStepID (if any)
 }
 
@@ -196,6 +197,7 @@ func compileGraph(def *model.WorkflowDefinition) *workflowGraph {
 		config:       def.Config,
 		steps:        make(map[string]model.StepDefinition, len(def.Steps)),
 		outgoing:     make(map[string][]model.Transition, len(def.Steps)),
+		incoming:     make(map[string][]model.Transition, len(def.Steps)),
 		matchingJoin: make(map[string]string),
 	}
 	for _, s := range def.Steps {
@@ -203,6 +205,7 @@ func compileGraph(def *model.WorkflowDefinition) *workflowGraph {
 	}
 	for _, tr := range def.Transitions {
 		g.outgoing[tr.From] = append(g.outgoing[tr.From], tr)
+		g.incoming[tr.To] = append(g.incoming[tr.To], tr)
 	}
 	for id, s := range g.steps {
 		if s.Type == model.StepTypeCodes.FORK {
@@ -284,13 +287,46 @@ func (g *workflowGraph) findMatchingJoin(forkID string) string {
 			bestTotal = total
 		}
 	}
+	if bestJoin != "" {
+		return bestJoin
+	}
+
+	// Fallback: pick a depth-0 JOIN configured with mode ANY reachable from the most branches.
+	joinStats := make(map[string]struct {
+		count int
+		total int
+	})
+	for _, joins := range branchDists {
+		for joinID, dist := range joins {
+			if !isJoinAnyMode(g.steps[joinID]) {
+				continue
+			}
+			st := joinStats[joinID]
+			st.count++
+			st.total += dist
+			joinStats[joinID] = st
+		}
+	}
+	bestCount := 0
+	for joinID, st := range joinStats {
+		if st.count > bestCount || (st.count == bestCount && (bestTotal == -1 || st.total < bestTotal)) {
+			bestJoin = joinID
+			bestCount = st.count
+			bestTotal = st.total
+		}
+	}
 	return bestJoin
+}
+
+func isJoinAnyMode(step model.StepDefinition) bool {
+	return strings.EqualFold(strings.TrimSpace(step.JoinMode), model.JoinModes.ANY)
 }
 
 type runState struct {
 	mu        sync.Mutex
 	inst      *model.WorkflowInstance
 	globalCtx *GlobalContext
+	finished  bool
 }
 
 func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, inst *model.WorkflowInstance) error {
@@ -302,10 +338,11 @@ func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, ins
 	logger.Info("workflow started: instance=%s workflow=%s version=%s start=%s",
 		inst.Id, def.Id, def.Version, def.StartStepId)
 
-	output, _, err := e.runFrom(execCtx, state, graph, def.StartStepId, "", "", cloneRawJSON(inst.Input))
+	output, _, _, err := e.runFrom(execCtx, state, graph, def.StartStepId, "", "", cloneRawJSON(inst.Input))
 
 	now := entity.Now()
 	state.mu.Lock()
+	state.finished = true
 	inst.CompletedOn = now
 	inst.UpdatedOn = now
 	inst.Context = gc.Snapshot()
@@ -324,11 +361,12 @@ func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, ins
 		logger.Info("workflow completed: instance=%s workflow=%s", inst.Id, def.Id)
 	}
 	snapshot := inst.Clone()
-	state.mu.Unlock()
-
 	// Use a detached context when persisting final state so canceled runs still record their terminal status.
 	saveCtx := context.WithoutCancel(ctx)
-	if saveErr := e.instances.SaveInstance(saveCtx, snapshot); saveErr != nil {
+	saveErr := e.instances.SaveInstance(saveCtx, snapshot)
+	state.mu.Unlock()
+
+	if saveErr != nil {
 		logger.Error("failed to save final workflow instance: instance=%s error=%s", inst.Id, saveErr.Error())
 		if err == nil {
 			return saveErr
@@ -339,8 +377,8 @@ func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, ins
 }
 
 // runFrom executes steps starting at startStepID until either a terminal step is reached
-// or execution arrives at stopAtJoinID. It returns the final JSON output and the ID of the
-// last step executed before stopping.
+// or execution arrives at stopAtJoinID. It returns the final JSON output, the ID of the
+// last step executed before stopping, and whether execution stopped at stopAtJoinID.
 func (e *Engine) runFrom(
 	ctx context.Context,
 	state *runState,
@@ -349,22 +387,22 @@ func (e *Engine) runFrom(
 	stopAtJoinID string,
 	branch string,
 	input json.RawMessage,
-) (json.RawMessage, string, error) {
+) (json.RawMessage, string, bool, error) {
 	curID := startStepID
 	curInput := cloneRawJSON(input)
 	lastStepID := ""
 
 	for curID != "" {
-		if curID == stopAtJoinID {
-			return curInput, lastStepID, nil
+		if stopAtJoinID != "" && curID == stopAtJoinID {
+			return curInput, lastStepID, true, nil
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, lastStepID, err
+			return nil, lastStepID, false, err
 		}
 
 		step, ok := graph.steps[curID]
 		if !ok {
-			return nil, lastStepID, fmt.Errorf("%w: unknown step %q", ErrInvalidDefinition, curID)
+			return nil, lastStepID, false, fmt.Errorf("%w: unknown step %q", ErrInvalidDefinition, curID)
 		}
 
 		switch step.Type {
@@ -384,7 +422,7 @@ func (e *Engine) runFrom(
 			lastStepID = curID
 			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
 			if err != nil {
-				return nil, curID, err
+				return nil, curID, false, err
 			}
 			curID = nextID
 
@@ -400,52 +438,27 @@ func (e *Engine) runFrom(
 			})
 			applySetContext(state.globalCtx, step.SetContext, curInput)
 			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
-			return curInput, curID, nil
+			return curInput, curID, false, nil
 
 		case model.StepTypeCodes.TASK:
-			stepCtx := withStepConfig(ctx, graph.config, step.Config)
+			stepCtx := withStepDefinition(withStepConfig(ctx, graph.config, step.Config), step)
 			out, err := e.runTaskStep(stepCtx, state, step, branch, curInput)
 			if err != nil {
-				return nil, curID, err
+				return nil, curID, false, err
 			}
 			curInput = out
 			lastStepID = curID
 
 			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
 			if err != nil {
-				return nil, curID, err
+				return nil, curID, false, err
 			}
-			curID = nextID
-
-		case model.StepTypeCodes.CONDITION:
-			now := entity.Now()
-			idx := e.recordStepStart(ctx, state, model.StepInstance{
-				StepId:    step.Id,
-				StepType:  model.StepTypeCodes.CONDITION,
-				Branch:    branch,
-				Status:    model.WorkflowStatusCodes.RUNNING,
-				Input:     cloneRawJSON(curInput),
-				StartedOn: now,
-			})
-
-			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
-			finished := entity.Now()
-			if err != nil {
-				e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), 0, finished)
-				return nil, curID, err
-			}
-			applySetContext(state.globalCtx, step.SetContext, curInput)
-			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, finished)
-			logger.Info("condition evaluated: instance=%s step=%s next=%s branch=%s",
-				state.inst.Id, step.Id, nextID, branch)
-
-			lastStepID = curID
 			curID = nextID
 
 		case model.StepTypeCodes.FORK:
 			out, nextAfterJoin, joinID, err := e.runForkStep(ctx, state, graph, step, branch, curInput)
 			if err != nil {
-				return nil, curID, err
+				return nil, curID, false, err
 			}
 			curInput = out
 			if joinID != "" {
@@ -466,22 +479,28 @@ func (e *Engine) runFrom(
 				Input:     cloneRawJSON(curInput),
 				StartedOn: now,
 			})
+			if len(graph.incoming[curID]) > 1 && !isJoinAnyMode(step) {
+				err := fmt.Errorf("join step %q (mode ALL) requires all %d incoming branches, but only 1 executed",
+					step.Id, len(graph.incoming[curID]))
+				e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), 0, entity.Now())
+				return nil, curID, false, err
+			}
 			applySetContext(state.globalCtx, step.SetContext, curInput)
 			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
 
 			lastStepID = curID
 			nextID, err := e.resolveNext(ctx, graph, curID, curInput)
 			if err != nil {
-				return nil, curID, err
+				return nil, curID, false, err
 			}
 			curID = nextID
 
 		default:
-			return nil, curID, fmt.Errorf("%w: unsupported step type %d", ErrInvalidDefinition, step.Type)
+			return nil, curID, false, fmt.Errorf("%w: unsupported step type %d", ErrInvalidDefinition, step.Type)
 		}
 	}
 
-	return curInput, lastStepID, nil
+	return curInput, lastStepID, false, nil
 }
 
 // resolveNext evaluates outgoing transitions for stepID against output and returns the next step ID
@@ -625,6 +644,14 @@ func (e *Engine) runTaskStep(
 	return output, nil
 }
 
+type branchOutcome struct {
+	branchTo      string
+	lastID        string
+	out           json.RawMessage
+	stoppedAtJoin bool
+	err           error
+}
+
 func (e *Engine) runForkStep(
 	ctx context.Context,
 	state *runState,
@@ -635,6 +662,7 @@ func (e *Engine) runForkStep(
 ) (json.RawMessage, string, string, error) {
 	branches := graph.outgoing[step.Id]
 	joinID := graph.matchingJoin[step.Id]
+	isAnyJoin := joinID != "" && isJoinAnyMode(graph.steps[joinID])
 
 	started := entity.Now()
 	forkIdx := e.recordStepStart(ctx, state, model.StepInstance{
@@ -646,23 +674,17 @@ func (e *Engine) runForkStep(
 		StartedOn: started,
 	})
 
-	logger.Info("parallel fork started: instance=%s step=%s branches=%d join=%s fail_fast=%t",
-		state.inst.Id, step.Id, len(branches), joinID, step.FailFast)
+	logger.Info("parallel fork started: instance=%s step=%s branches=%d join=%s fail_fast=%t join_any=%t",
+		state.inst.Id, step.Id, len(branches), joinID, step.FailFast, isAnyJoin)
 
 	branchCtx := ctx
 	var cancel context.CancelFunc
-	if step.FailFast {
+	if step.FailFast || isAnyJoin {
 		branchCtx, cancel = context.WithCancel(ctx)
 		defer cancel()
 	}
 
-	var (
-		wg      sync.WaitGroup
-		resMu   sync.Mutex
-		outputs = make(map[string]json.RawMessage, len(branches))
-		errs    = make([]error, 0)
-	)
-
+	resultsCh := make(chan branchOutcome, len(branches))
 	for _, tr := range branches {
 		tr := tr
 		branchLabel := tr.To
@@ -670,32 +692,81 @@ func (e *Engine) runForkStep(
 			branchLabel = parentBranch + "/" + tr.To
 		}
 
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
-			out, lastID, err := e.runFrom(branchCtx, state, graph, tr.To, joinID, branchLabel, cloneRawJSON(input))
-			resMu.Lock()
-			defer resMu.Unlock()
-			if err != nil {
-				errs = append(errs, fmt.Errorf("branch %q: %w", tr.To, err))
-				if step.FailFast && cancel != nil {
-					cancel()
-				}
-				return
-			}
-			key := lastID
-			if key == "" {
-				key = tr.To
-			}
-			if len(out) == 0 {
-				outputs[key] = json.RawMessage("null")
-			} else {
-				outputs[key] = cloneRawJSON(out)
+			out, lastID, stoppedAtJoin, err := e.runFrom(branchCtx, state, graph, tr.To, joinID, branchLabel, cloneRawJSON(input))
+			resultsCh <- branchOutcome{
+				branchTo:      tr.To,
+				lastID:        lastID,
+				out:           out,
+				stoppedAtJoin: stoppedAtJoin,
+				err:           err,
 			}
 		}()
 	}
 
-	wg.Wait()
+	outputs := make(map[string]json.RawMessage, len(branches))
+	errs := make([]error, 0)
+	recordOutput := func(oc branchOutcome) {
+		key := oc.lastID
+		if key == "" {
+			key = oc.branchTo
+		}
+		if len(oc.out) == 0 {
+			outputs[key] = json.RawMessage("null")
+		} else {
+			outputs[key] = cloneRawJSON(oc.out)
+		}
+	}
+
+	if isAnyJoin {
+		for i := 0; i < len(branches); i++ {
+			oc := <-resultsCh
+			if oc.err == nil && oc.stoppedAtJoin {
+				recordOutput(oc)
+			drain:
+				for {
+					select {
+					case extra := <-resultsCh:
+						if extra.err == nil && extra.stoppedAtJoin {
+							recordOutput(extra)
+						}
+					default:
+						break drain
+					}
+				}
+				cancel()
+				break
+			}
+			if oc.err != nil {
+				errs = append(errs, fmt.Errorf("branch %q: %w", oc.branchTo, oc.err))
+			} else {
+				errs = append(errs, fmt.Errorf("branch %q finished without reaching join %q", oc.branchTo, joinID))
+			}
+		}
+		if len(outputs) > 0 {
+			errs = nil
+		}
+	} else {
+		for i := 0; i < len(branches); i++ {
+			oc := <-resultsCh
+			if oc.err != nil {
+				errs = append(errs, fmt.Errorf("branch %q: %w", oc.branchTo, oc.err))
+				if step.FailFast && cancel != nil {
+					cancel()
+				}
+				continue
+			}
+			if joinID != "" && !oc.stoppedAtJoin {
+				errs = append(errs, fmt.Errorf("branch %q finished without reaching join %q (mode ALL)", oc.branchTo, joinID))
+				if step.FailFast && cancel != nil {
+					cancel()
+				}
+				continue
+			}
+			recordOutput(oc)
+		}
+	}
+
 	finished := entity.Now()
 
 	if len(errs) > 0 {
@@ -749,8 +820,8 @@ func (e *Engine) runForkStep(
 	applySetContext(state.globalCtx, graph.steps[joinID].SetContext, joinedJSON)
 	e.recordStepFinish(ctx, state, joinIdx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", 0, entity.Now())
 
-	logger.Info("parallel join completed: instance=%s fork=%s join=%s duration_ms=%d",
-		state.inst.Id, step.Id, joinID, int64(finished-started))
+	logger.Info("parallel join completed: instance=%s fork=%s join=%s mode=%s duration_ms=%d",
+		state.inst.Id, step.Id, joinID, graph.steps[joinID].JoinMode, int64(finished-started))
 
 	nextID, err := e.resolveNext(ctx, graph, joinID, joinedJSON)
 	if err != nil {
@@ -761,16 +832,22 @@ func (e *Engine) runForkStep(
 
 func (e *Engine) recordStepStart(ctx context.Context, state *runState, exec model.StepInstance) int {
 	state.mu.Lock()
+	if state.finished {
+		state.mu.Unlock()
+		return -1
+	}
 	state.inst.Steps = append(state.inst.Steps, exec)
 	state.inst.Context = state.globalCtx.Snapshot()
 	state.inst.UpdatedOn = entity.Now()
 	idx := len(state.inst.Steps) - 1
+	instID := state.inst.Id
 	snapshot := state.inst.Clone()
+	err := e.instances.SaveInstance(context.WithoutCancel(ctx), snapshot)
 	state.mu.Unlock()
 
-	if err := e.instances.SaveInstance(context.WithoutCancel(ctx), snapshot); err != nil {
+	if err != nil {
 		logger.Warn("failed to persist step start: instance=%s step=%s error=%s",
-			state.inst.Id, exec.StepId, err.Error())
+			instID, exec.StepId, err.Error())
 	}
 	return idx
 }
@@ -785,7 +862,14 @@ func (e *Engine) recordStepFinish(
 	retryCount int,
 	finished entity.Timestamp,
 ) {
+	if idx < 0 {
+		return
+	}
 	state.mu.Lock()
+	if state.finished || idx >= len(state.inst.Steps) {
+		state.mu.Unlock()
+		return
+	}
 	step := &state.inst.Steps[idx]
 	step.Status = status
 	step.Output = cloneRawJSON(output)
@@ -793,14 +877,17 @@ func (e *Engine) recordStepFinish(
 	step.RetryCount = retryCount
 	step.CompletedOn = finished
 	step.DurationMs = int64(finished - step.StartedOn)
+	stepID := step.StepId
+	instID := state.inst.Id
 	state.inst.Context = state.globalCtx.Snapshot()
 	state.inst.UpdatedOn = finished
 	snapshot := state.inst.Clone()
+	err := e.instances.SaveInstance(context.WithoutCancel(ctx), snapshot)
 	state.mu.Unlock()
 
-	if err := e.instances.SaveInstance(context.WithoutCancel(ctx), snapshot); err != nil {
+	if err != nil {
 		logger.Warn("failed to persist step completion: instance=%s step=%s error=%s",
-			state.inst.Id, step.StepId, err.Error())
+			instID, stepID, err.Error())
 	}
 }
 

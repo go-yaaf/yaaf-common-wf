@@ -60,10 +60,19 @@ func ValidateDefinition(d *model.WorkflowDefinition) error {
 			if strings.TrimSpace(step.Task) != "" {
 				return fmt.Errorf("%w: final step %q must not specify a task name", ErrInvalidDefinition, step.Id)
 			}
-		case model.StepTypeCodes.FORK, model.StepTypeCodes.JOIN, model.StepTypeCodes.CONDITION:
+		case model.StepTypeCodes.FORK:
 			if strings.TrimSpace(step.Task) != "" {
 				return fmt.Errorf("%w: control step %q (%s) must not specify a task name",
 					ErrInvalidDefinition, step.Id, model.StepTypeCodes.String(step.Type))
+			}
+		case model.StepTypeCodes.JOIN:
+			if strings.TrimSpace(step.Task) != "" {
+				return fmt.Errorf("%w: control step %q (%s) must not specify a task name",
+					ErrInvalidDefinition, step.Id, model.StepTypeCodes.String(step.Type))
+			}
+			if strings.TrimSpace(step.JoinMode) != "" && !model.JoinModes.IsValid(step.JoinMode) {
+				return fmt.Errorf("%w: join step %q has unsupported joinMode %q",
+					ErrInvalidDefinition, step.Id, step.JoinMode)
 			}
 		default:
 			return fmt.Errorf("%w: step %q has unsupported type %d (%s)",
@@ -138,7 +147,7 @@ func ValidateDefinition(d *model.WorkflowDefinition) error {
 			if len(outs) == 0 {
 				return fmt.Errorf("%w: fork step %q must have at least one outgoing transition", ErrInvalidDefinition, id)
 			}
-		case model.StepTypeCodes.JOIN, model.StepTypeCodes.CONDITION, model.StepTypeCodes.TASK:
+		case model.StepTypeCodes.JOIN, model.StepTypeCodes.TASK:
 			if len(ins) == 0 {
 				return fmt.Errorf("%w: step %q must have at least one incoming transition", ErrInvalidDefinition, id)
 			}

@@ -8,7 +8,7 @@
     {
       "id": "start",
       "name": "Start",
-      "type": 5,
+      "type": 4,
       "trigger": 1
     },
     {
@@ -16,11 +16,6 @@
       "name": "Validate Order",
       "type": 1,
       "task": "order.validate"
-    },
-    {
-      "id": "check-amount",
-      "name": "Check Order Amount",
-      "type": 4
     },
     {
       "id": "review",
@@ -61,14 +56,13 @@
     {
       "id": "end",
       "name": "Complete",
-      "type": 6
+      "type": 5
     }
   ],
   "transitions": [
     { "from": "start", "to": "validate" },
-    { "from": "validate", "to": "check-amount" },
-    { "from": "check-amount", "to": "review", "condition": "amount > 1000" },
-    { "from": "check-amount", "to": "fulfillment-fork", "isDefault": true },
+    { "from": "validate", "to": "review", "condition": "amount > 1000" },
+    { "from": "validate", "to": "fulfillment-fork", "isDefault": true },
     { "from": "review", "to": "fulfillment-fork" },
     { "from": "fulfillment-fork", "to": "charge" },
     { "from": "fulfillment-fork", "to": "reserve" },

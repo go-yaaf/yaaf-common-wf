@@ -17,7 +17,7 @@ yaaf-common-wf/
 │   ├── StepInstance.go         # @Data (per-step execution log: Input, Output, Status, RetryCount, DurationMs)
 │   ├── Transition.go           # @Data (From, To, Condition, IsDefault)
 │   ├── InstanceFilter.go       # @Data (WorkflowId, Status, Limit, Offset)
-│   ├── StepTypeCode.go         # @Enum (UNDEFINED=0, TASK=1, FORK=2, JOIN=3, CONDITION=4)
+│   ├── StepTypeCode.go         # @Enum (UNDEFINED=0, TASK=1, FORK=2, JOIN=3, INITIAL=4, FINAL=5)
 │   └── WorkflowStatusCode.go   # @Enum (UNDEFINED=0, PENDING=1, RUNNING=2, COMPLETED=3, FAILED=4, CANCELED=5)
 ├── workflow/              # Core engine, builder, JSON codec, validator, task registry, config & global context
 │   ├── engine.go               # Controller executing DAGs (Run, RunByID, Start, Cancel, GetInstance, ListInstances)
@@ -86,30 +86,34 @@ reg.MustRegisterCondition("isVIP", workflow.TypedCondition(func(_ context.Contex
 def, err := workflow.NewBuilder("order-flow", "Order Flow").
     Version("1.0").
     Config("warehouse", "US-EAST-1").
+    AddInitial("start", model.TriggerTypeCodes.MANUAL).
     AddTask("validate", "order.validate",
         workflow.WithTimeout(5*time.Second),
         workflow.WithRetry(2, 200*time.Millisecond),
         workflow.WithSetContext("orderId", "$.orderId"),
     ).
-    AddCondition("router").
     AddFork("fulfillment-fork").
     AddTask("charge", tasks.TaskHTTP,
-        workflow.WithConfig(httptask.ConfigMethod, "POST"),
-        workflow.WithConfig(httptask.ConfigEndpoint, "https://payments.example.com/charge"),
-        workflow.WithConfig(httptask.ConfigFailOnErrorStatus, true),
+        workflow.WithHttpConfig(model.HttpTaskConfig{
+            Verb:              model.HttpVerbs.POST,
+            Endpoint:          "https://payments.example.com/charge",
+            FailOnErrorStatus: true,
+        }),
     ).
     AddTask("notify", tasks.TaskSlack,
         workflow.WithConfig(notify.ConfigURL, "https://hooks.slack.com/services/..."),
         workflow.WithConfig(notify.ConfigMessage, "Order received"),
     ).
     AddJoin("fulfillment-join").
-    Start("validate").
-    Connect("validate", "router").
-    ConnectWhen("router", "fulfillment-fork", "amount > 0").
+    AddFinal("end").
+    Connect("start", "validate").
+    ConnectWhen("validate", "fulfillment-fork", "amount > 0").
+    ConnectDefault("validate", "end").
     Connect("fulfillment-fork", "charge").
     Connect("fulfillment-fork", "notify").
     Connect("charge", "fulfillment-join").
     Connect("notify", "fulfillment-join").
+    Connect("fulfillment-join", "end").
     Build()
 
 // 4. Create engine and run synchronously or asynchronously

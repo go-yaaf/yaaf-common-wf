@@ -17,7 +17,7 @@ Visual drag-and-drop workflow designer, validator, and execution monitor for `ex
 
 ## Features
 
-* **Drag-and-Drop Palette (`fExternalItem`)**: Drag `FORK`, `JOIN`, `CONDITION`, and any registered task (loaded dynamically from `GET /api/v1/tasks`) onto the canvas.
+* **Drag-and-Drop Palette (`fExternalItem`)**: Drag Start triggers, End, `FORK`, `JOIN`, and any registered task (loaded dynamically from `GET /api/v1/tasks`) onto the canvas.
 * **Interactive Wiring (`@foblex/flow`)**: Drag from any node's right output port to another node's left input port to create workflow-level `Transition`s. Click an edge to set `condition` expressions (e.g. `amount > 100`) or mark it as `isDefault`.
 * **Properties Inspector**: Edit workflow metadata & global `config`, or click any step to configure `task`, `delayMs`, `timeoutMs`, `maxRetries`, `retryDelayMs`, step `config`, `setContext`, and `startStepId`.
 * **Layout Persistence**: Node positions are saved in `WorkflowDefinition.props.layout` (using `BaseEntityEx.Props`). Workflows without saved coordinates are automatically arranged via a left-to-right DAG layout.

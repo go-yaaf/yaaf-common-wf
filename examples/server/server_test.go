@@ -108,9 +108,9 @@ func TestServerWorkflowCRUDAndRun(t *testing.T) {
 		"version": "1.0",
 		"startStepId": "start",
 		"steps": [
-			{"id": "start", "type": 5, "trigger": 1},
+			{"id": "start", "type": 4, "trigger": 1},
 			{"id": "s1", "type": 1, "task": "json.map", "config": {"mapping": {"ok": true}}},
-			{"id": "end", "type": 6}
+			{"id": "end", "type": 5}
 		],
 		"transitions": [
 			{"from": "start", "to": "s1"},
@@ -129,9 +129,9 @@ func TestServerWorkflowCRUDAndRun(t *testing.T) {
 		"version": "2.0",
 		"startStepId": "start",
 		"steps": [
-			{"id": "start", "type": 5, "trigger": 1},
+			{"id": "start", "type": 4, "trigger": 1},
 			{"id": "s1", "type": 1, "task": "json.map", "config": {"mapping": {"ok": true}}},
-			{"id": "end", "type": 6}
+			{"id": "end", "type": 5}
 		],
 		"transitions": [
 			{"from": "start", "to": "s1"},
@@ -161,9 +161,9 @@ func TestServerAsyncStartAndCancel(t *testing.T) {
 		"name": "Slow Workflow",
 		"startStepId": "start",
 		"steps": [
-			{"id": "start", "type": 5, "trigger": 1},
+			{"id": "start", "type": 4, "trigger": 1},
 			{"id": "wait", "type": 1, "task": "json.map", "delayMs": 5000, "config": {"mapping": {"ok": true}}},
-			{"id": "end", "type": 6}
+			{"id": "end", "type": 5}
 		],
 		"transitions": [
 			{"from": "start", "to": "wait"},

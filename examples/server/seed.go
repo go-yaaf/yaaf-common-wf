@@ -60,7 +60,6 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 			}),
 			workflow.WithSetContext("orderId", "$.orderId"),
 		).
-		AddCondition("check-amount", workflow.WithStepName("Amount > 0?")).
 		AddTask("reject", templatetask.TaskName,
 			workflow.WithStepName("Reject Order"),
 			workflow.WithConfig(templatetask.ConfigTemplate, `{"status":"rejected","reason":"invalid amount","orderId":"{{.Input.orderId}}"}`),
@@ -92,9 +91,9 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 		).
 		AddFinal("end-fulfilled", workflow.WithStepName("Fulfilled")).
 		AddFinal("end-rejected", workflow.WithStepName("Rejected")).
-		Chain("start", "ingest", "check-amount").
-		ConnectWhen("check-amount", "fulfillment-fork", "amount > 0").
-		ConnectDefault("check-amount", "reject").
+		Connect("start", "ingest").
+		ConnectWhen("ingest", "fulfillment-fork", "amount > 0").
+		ConnectDefault("ingest", "reject").
 		Connect("reject", "end-rejected").
 		Connect("fulfillment-fork", "charge").
 		Connect("fulfillment-fork", "reserve").

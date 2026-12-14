@@ -190,12 +190,11 @@ func (s *WorkflowService) GetCatalog() TaskCatalog {
 	return TaskCatalog{
 		Tasks: s.registry.List(),
 		StepTypes: map[string]int{
-			"TASK":      model.StepTypeCodes.TASK,
-			"FORK":      model.StepTypeCodes.FORK,
-			"JOIN":      model.StepTypeCodes.JOIN,
-			"CONDITION": model.StepTypeCodes.CONDITION,
-			"INITIAL":   model.StepTypeCodes.INITIAL,
-			"FINAL":     model.StepTypeCodes.FINAL,
+			"TASK":    model.StepTypeCodes.TASK,
+			"FORK":    model.StepTypeCodes.FORK,
+			"JOIN":    model.StepTypeCodes.JOIN,
+			"INITIAL": model.StepTypeCodes.INITIAL,
+			"FINAL":   model.StepTypeCodes.FINAL,
 		},
 		TriggerTypes: map[string]int{
 			"MANUAL":        model.TriggerTypeCodes.MANUAL,

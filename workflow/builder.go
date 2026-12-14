@@ -18,6 +18,42 @@ func WithStepName(name string) StepOption {
 	}
 }
 
+// WithHttpConfig attaches a typed model.HttpTaskConfig to an HTTP task step.
+func WithHttpConfig(cfg model.HttpTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cfg
+		if cfg.Headers != nil {
+			cp.Headers = make(map[string]string, len(cfg.Headers))
+			for k, v := range cfg.Headers {
+				cp.Headers[k] = v
+			}
+		}
+		s.HttpConfig = &cp
+	}
+}
+
+// WithSmtpConfig attaches a typed model.SmtpTaskConfig to an SMTP task step.
+func WithSmtpConfig(cfg model.SmtpTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cloneSmtpConfig(cfg)
+		s.SmtpConfig = &cp
+	}
+}
+
+func cloneSmtpConfig(cfg model.SmtpTaskConfig) model.SmtpTaskConfig {
+	cp := cfg
+	if cfg.To != nil {
+		cp.To = append([]string(nil), cfg.To...)
+	}
+	if cfg.Cc != nil {
+		cp.Cc = append([]string(nil), cfg.Cc...)
+	}
+	if cfg.Bcc != nil {
+		cp.Bcc = append([]string(nil), cfg.Bcc...)
+	}
+	return cp
+}
+
 // WithConfig sets a single step-level configuration variable (overrides workflow-level config of the same key).
 func WithConfig(key string, value any) StepOption {
 	return func(s *model.StepDefinition) {
@@ -241,11 +277,13 @@ func (b *WorkflowBuilder) AddForkWaitAll(id string, opts ...StepOption) *Workflo
 	return b
 }
 
-// AddJoin adds a parallel join control step that aggregates incoming branch outputs into a JSON object.
+// AddJoin adds a parallel join control step that aggregates incoming branch outputs into a JSON object
+// (defaults to JoinModes.ALL, waiting for all incoming branches).
 func (b *WorkflowBuilder) AddJoin(id string, opts ...StepOption) *WorkflowBuilder {
 	step := model.StepDefinition{
-		Id:   id,
-		Type: model.StepTypeCodes.JOIN,
+		Id:       id,
+		Type:     model.StepTypeCodes.JOIN,
+		JoinMode: model.JoinModes.ALL,
 	}
 	for _, opt := range opts {
 		opt(&step)
@@ -254,17 +292,25 @@ func (b *WorkflowBuilder) AddJoin(id string, opts ...StepOption) *WorkflowBuilde
 	return b
 }
 
-// AddCondition adds a conditional routing control step.
-func (b *WorkflowBuilder) AddCondition(id string, opts ...StepOption) *WorkflowBuilder {
+// AddJoinAny adds a parallel join control step that continues as soon as at least one incoming branch completes.
+func (b *WorkflowBuilder) AddJoinAny(id string, opts ...StepOption) *WorkflowBuilder {
 	step := model.StepDefinition{
-		Id:   id,
-		Type: model.StepTypeCodes.CONDITION,
+		Id:       id,
+		Type:     model.StepTypeCodes.JOIN,
+		JoinMode: model.JoinModes.ANY,
 	}
 	for _, opt := range opts {
 		opt(&step)
 	}
 	b.def.Steps = append(b.def.Steps, step)
 	return b
+}
+
+// WithJoinMode sets the synchronization mode (ALL or ANY) on a JOIN step.
+func WithJoinMode(mode model.JoinMode) StepOption {
+	return func(s *model.StepDefinition) {
+		s.JoinMode = mode
+	}
 }
 
 // Connect wires an unconditional transition from one step to another.
@@ -313,6 +359,20 @@ func (b *WorkflowBuilder) Build() (*model.WorkflowDefinition, error) {
 	for i, s := range b.def.Steps {
 		s.Config = cloneJsonMap(s.Config)
 		s.SetContext = cloneJsonMap(s.SetContext)
+		if s.HttpConfig != nil {
+			hc := *s.HttpConfig
+			if s.HttpConfig.Headers != nil {
+				hc.Headers = make(map[string]string, len(s.HttpConfig.Headers))
+				for k, v := range s.HttpConfig.Headers {
+					hc.Headers[k] = v
+				}
+			}
+			s.HttpConfig = &hc
+		}
+		if s.SmtpConfig != nil {
+			sc := cloneSmtpConfig(*s.SmtpConfig)
+			s.SmtpConfig = &sc
+		}
 		copyDef.Steps[i] = s
 	}
 	copyDef.Transitions = append([]model.Transition(nil), b.def.Transitions...)

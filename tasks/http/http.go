@@ -12,21 +12,22 @@ import (
 
 	"github.com/go-yaaf/yaaf-common/entity"
 
+	"github.com/go-yaaf/yaaf-common-wf/model"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
 // TaskName is the registered task identifier for the HTTP/REST task.
 const TaskName = "http.request"
 
-// Configuration keys for the HTTP task (may be set in step Config or shared in workflow Config).
+// Legacy generic config keys (used only when StepDefinition.HttpConfig is nil).
 const (
-	ConfigMethod            = "method"            // HTTP verb: GET, POST, PUT, PATCH, DELETE (default: GET)
-	ConfigEndpoint          = "endpoint"          // Target HTTP/REST URL (alias: "url")
-	ConfigURL               = "url"               // Alias for "endpoint"
-	ConfigBody              = "body"              // Request body (string, []byte, json.RawMessage, or JSON-serializable value)
-	ConfigHeaders           = "headers"           // HTTP headers (map[string]string, entity.Json / map[string]any, or []string "Key: Value")
-	ConfigTimeoutSec        = "timeoutSec"        // Optional request timeout in seconds (default: 30)
-	ConfigFailOnErrorStatus = "failOnErrorStatus" // If true, return an error when statusCode >= 400 (default: false)
+	ConfigMethod            = "method"
+	ConfigEndpoint          = "endpoint"
+	ConfigURL               = "url"
+	ConfigBody              = "body"
+	ConfigHeaders           = "headers"
+	ConfigTimeoutSec        = "timeoutSec"
+	ConfigFailOnErrorStatus = "failOnErrorStatus"
 )
 
 const defaultHTTPTimeout = 30 * time.Second
@@ -50,43 +51,57 @@ func New(client *http.Client) workflow.TaskFunc {
 	}
 
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
-		endpoint, ok := workflow.GetConfigString(ctx, ConfigEndpoint)
-		if !ok || strings.TrimSpace(endpoint) == "" {
-			endpoint, ok = workflow.GetConfigString(ctx, ConfigURL)
-		}
-		if !ok || strings.TrimSpace(endpoint) == "" {
-			return nil, fmt.Errorf("http task: missing required config %q (or %q)", ConfigEndpoint, ConfigURL)
-		}
-
-		method, ok := workflow.GetConfigString(ctx, ConfigMethod)
-		if !ok || strings.TrimSpace(method) == "" {
-			method = http.MethodGet
-		}
-		method = strings.ToUpper(strings.TrimSpace(method))
-
-		bodyReader, isJSONBody, err := resolveRequestBody(ctx, method, input)
+		cfg, err := resolveHttpConfig(ctx, input)
 		if err != nil {
-			return nil, fmt.Errorf("http task: prepare body: %w", err)
+			return nil, err
+		}
+
+		// Resolve runtime {{...}} placeholders on all configuration fields.
+		verb := strings.ToUpper(strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, cfg.Verb)))
+		if verb == "" {
+			verb = model.HttpVerbs.GET
+		}
+		if !model.HttpVerbs.IsValid(verb) {
+			return nil, fmt.Errorf("http task: unsupported verb %q (expected GET, POST, PUT, or DELETE)", verb)
+		}
+
+		endpoint := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, cfg.Endpoint))
+		if endpoint == "" {
+			return nil, fmt.Errorf("http task: missing required endpoint URL")
+		}
+
+		resolvedBody := workflow.ResolvePlaceholders(ctx, input, cfg.Body)
+		var (
+			bodyReader io.Reader
+			isJSONBody bool
+		)
+		if resolvedBody != "" {
+			bodyReader = strings.NewReader(resolvedBody)
+			isJSONBody = json.Valid([]byte(resolvedBody))
+		} else if (verb == model.HttpVerbs.POST || verb == model.HttpVerbs.PUT) &&
+			len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+			bodyReader = bytes.NewReader(input)
+			isJSONBody = true
 		}
 
 		reqCtx := ctx
 		var cancel context.CancelFunc
-		if timeoutSec, hasTimeout := workflow.GetConfigInt(ctx, ConfigTimeoutSec); hasTimeout && timeoutSec > 0 {
-			reqCtx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+		if cfg.TimeoutSec > 0 {
+			reqCtx, cancel = context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
 			defer cancel()
 		}
 
-		req, err := http.NewRequestWithContext(reqCtx, method, endpoint, bodyReader)
+		req, err := http.NewRequestWithContext(reqCtx, verb, endpoint, bodyReader)
 		if err != nil {
 			return nil, fmt.Errorf("http task: build request: %w", err)
 		}
 
-		headers, err := resolveHeaders(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("http task: parse headers: %w", err)
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
+		for k, v := range cfg.Headers {
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			rv := workflow.ResolvePlaceholders(ctx, input, v)
+			if rk != "" {
+				req.Header.Set(rk, rv)
+			}
 		}
 		if isJSONBody && req.Header.Get("Content-Type") == "" {
 			req.Header.Set("Content-Type", "application/json")
@@ -94,7 +109,7 @@ func New(client *http.Client) workflow.TaskFunc {
 
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("http task: execute %s %s: %w", method, endpoint, err)
+			return nil, fmt.Errorf("http task: execute %s %s: %w", verb, endpoint, err)
 		}
 		defer func() { _ = resp.Body.Close() }()
 
@@ -115,8 +130,8 @@ func New(client *http.Client) workflow.TaskFunc {
 			Body:       encodeResponseBody(rawBody),
 		}
 
-		if failOnErr, _ := workflow.GetConfigBool(ctx, ConfigFailOnErrorStatus); failOnErr && resp.StatusCode >= 400 {
-			return nil, fmt.Errorf("http task: %s %s returned status %d (%s)", method, endpoint, resp.StatusCode, resp.Status)
+		if cfg.FailOnErrorStatus && resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("http task: %s %s returned status %d (%s)", verb, endpoint, resp.StatusCode, resp.Status)
 		}
 
 		encoded, err := json.Marshal(out)
@@ -127,38 +142,57 @@ func New(client *http.Client) workflow.TaskFunc {
 	}
 }
 
-func resolveRequestBody(ctx context.Context, method string, input json.RawMessage) (io.Reader, bool, error) {
-	if raw, exists := workflow.GetConfig(ctx, ConfigBody); exists && raw != nil {
-		switch v := raw.(type) {
+// resolveHttpConfig prefers the typed StepDefinition.HttpConfig and falls back
+// to legacy generic Config map entries when HttpConfig is not set.
+func resolveHttpConfig(ctx context.Context, _ json.RawMessage) (model.HttpTaskConfig, error) {
+	if step, ok := workflow.StepFromContext(ctx); ok && step.HttpConfig != nil {
+		return *step.HttpConfig, nil
+	}
+
+	var cfg model.HttpTaskConfig
+	if endpoint, ok := workflow.GetConfigString(ctx, ConfigEndpoint); ok && strings.TrimSpace(endpoint) != "" {
+		cfg.Endpoint = endpoint
+	} else if url, ok := workflow.GetConfigString(ctx, ConfigURL); ok && strings.TrimSpace(url) != "" {
+		cfg.Endpoint = url
+	}
+	if method, ok := workflow.GetConfigString(ctx, ConfigMethod); ok {
+		cfg.Verb = method
+	}
+	if timeout, ok := workflow.GetConfigInt(ctx, ConfigTimeoutSec); ok {
+		cfg.TimeoutSec = timeout
+	}
+	if fail, ok := workflow.GetConfigBool(ctx, ConfigFailOnErrorStatus); ok {
+		cfg.FailOnErrorStatus = fail
+	}
+	if rawBody, exists := workflow.GetConfig(ctx, ConfigBody); exists && rawBody != nil {
+		switch v := rawBody.(type) {
 		case string:
-			return strings.NewReader(v), json.Valid([]byte(v)), nil
+			cfg.Body = v
 		case []byte:
-			return bytes.NewReader(v), json.Valid(v), nil
+			cfg.Body = string(v)
 		case json.RawMessage:
-			return bytes.NewReader(v), json.Valid(v), nil
+			cfg.Body = string(v)
 		default:
 			encoded, err := json.Marshal(v)
 			if err != nil {
-				return nil, false, err
+				return cfg, fmt.Errorf("http task: marshal body: %w", err)
 			}
-			return bytes.NewReader(encoded), true, nil
+			cfg.Body = string(encoded)
 		}
 	}
-
-	if (method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch) &&
-		len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
-		return bytes.NewReader(input), true, nil
+	headers, err := resolveLegacyHeaders(ctx)
+	if err != nil {
+		return cfg, fmt.Errorf("http task: parse headers: %w", err)
 	}
-
-	return nil, false, nil
+	cfg.Headers = headers
+	return cfg, nil
 }
 
-func resolveHeaders(ctx context.Context) (map[string]string, error) {
+func resolveLegacyHeaders(ctx context.Context) (map[string]string, error) {
 	raw, exists := workflow.GetConfig(ctx, ConfigHeaders)
 	if !exists || raw == nil {
 		return nil, nil
 	}
-
 	out := make(map[string]string)
 	switch h := raw.(type) {
 	case map[string]string:

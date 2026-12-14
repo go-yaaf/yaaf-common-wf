@@ -20,7 +20,6 @@ func TestBuilderAndJSONRoundTrip(t *testing.T) {
 		Config("maxRetries", float64(3)).
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("validate", "order.validate", workflow.WithStepName("Validate Order"), workflow.WithConfig("strict", true)).
-		AddCondition("check-amount").
 		AddTask("review", "order.review").
 		AddFork("fulfillment-fork").
 		AddTask("charge", "payment.charge").
@@ -30,9 +29,8 @@ func TestBuilderAndJSONRoundTrip(t *testing.T) {
 		AddTask("notify", "order.notify").
 		AddFinal("end").
 		Connect("start", "validate").
-		Connect("validate", "check-amount").
-		ConnectWhen("check-amount", "review", "amount > 1000").
-		ConnectDefault("check-amount", "fulfillment-fork").
+		ConnectWhen("validate", "review", "amount > 1000").
+		ConnectDefault("validate", "fulfillment-fork").
 		Connect("review", "fulfillment-fork").
 		Connect("fulfillment-fork", "charge").
 		Connect("fulfillment-fork", "reserve").
@@ -63,8 +61,8 @@ func TestLoadTestdataFixture(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "order-processing", def.Id)
 	assert.Equal(t, "start", def.StartStepId)
-	assert.Len(t, def.Steps, 11)
-	assert.Len(t, def.Transitions, 12)
+	assert.Len(t, def.Steps, 10)
+	assert.Len(t, def.Transitions, 11)
 }
 
 func TestDefinitionValidationErrors(t *testing.T) {
@@ -199,6 +197,30 @@ func TestDefinitionValidationErrors(t *testing.T) {
 					{From: "s1", To: "s2"},
 					{From: "s2", To: "s1", Condition: "retry == true"},
 					{From: "s2", To: "end", IsDefault: true},
+				},
+			},
+		},
+		{
+			name: "invalid join mode",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-bad-join"},
+				Name:         "Invalid JoinMode",
+				StartStepId:  "start",
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "fork", Type: model.StepTypeCodes.FORK},
+					{Id: "b1", Type: model.StepTypeCodes.TASK, Task: "t1"},
+					{Id: "b2", Type: model.StepTypeCodes.TASK, Task: "t2"},
+					{Id: "join", Type: model.StepTypeCodes.JOIN, JoinMode: "INVALID"},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{
+					{From: "start", To: "fork"},
+					{From: "fork", To: "b1"},
+					{From: "fork", To: "b2"},
+					{From: "b1", To: "join"},
+					{From: "b2", To: "join"},
+					{From: "join", To: "end"},
 				},
 			},
 		},

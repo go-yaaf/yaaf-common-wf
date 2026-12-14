@@ -133,3 +133,76 @@ func TestSMTPTaskBodyFallbackAndMissingConfig(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
 }
+
+func TestSMTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
+	var (
+		capturedCfg smtptask.Config
+		capturedMsg string
+	)
+
+	mockSender := func(_ context.Context, cfg smtptask.Config, msg []byte) error {
+		capturedCfg = cfg
+		capturedMsg = string(msg)
+		return nil
+	}
+
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister("prepare", func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+		workflow.SetVar(ctx, "orderId", "ORD-555")
+		workflow.SetVar(ctx, "smtpPass", "s3cr3t")
+		return input, nil
+	})
+	reg.MustRegister(smtptask.TaskName, smtptask.New(mockSender))
+
+	def, err := workflow.NewBuilder("typed-smtp", "Typed SMTP").
+		Config("mailHost", "mail.internal.local").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("prep", "prepare").
+		AddTask("send-mail", smtptask.TaskName,
+			workflow.WithSmtpConfig(model.SmtpTaskConfig{
+				Host:               "{{cfg.mailHost}}",
+				Port:               587,
+				User:               "mailer",
+				Password:           "{{ctx.smtpPass}}",
+				UseTLS:             true,
+				InsecureSkipVerify: true,
+				From:               "noreply@example.com",
+				To:                 []string{"{{step.customerEmail}}", "ops@example.com"},
+				Cc:                 []string{"lead@example.com"},
+				Bcc:                []string{"audit@example.com"},
+				Subject:            "Order {{ctx.orderId}} for {{step.customerName}}",
+				Body:               "Hello {{step.customerName}}, order {{ctx.orderId}} is ready.",
+			}),
+		).
+		AddFinal("end").
+		Chain("start", "prep", "send-mail", "end").
+		Build()
+	require.NoError(t, err)
+
+	raw, err := workflow.ToJSON(def)
+	require.NoError(t, err)
+	reloaded, err := workflow.FromJSON(raw)
+	require.NoError(t, err)
+
+	engine := newTestEngine(t, reg)
+	inst, err := engine.Run(context.Background(), reloaded, json.RawMessage(`{"customerName":"Alice","customerEmail":"alice@example.com"}`))
+	require.NoError(t, err)
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+
+	assert.Equal(t, "mail.internal.local", capturedCfg.Host)
+	assert.Equal(t, 587, capturedCfg.Port)
+	assert.Equal(t, "mailer", capturedCfg.Username)
+	assert.Equal(t, "s3cr3t", capturedCfg.Password)
+	assert.True(t, capturedCfg.UseTLS)
+	assert.True(t, capturedCfg.InsecureSkipVerify)
+	assert.Equal(t, "noreply@example.com", capturedCfg.From)
+	assert.Equal(t, []string{"alice@example.com", "ops@example.com"}, capturedCfg.To)
+	assert.Equal(t, []string{"lead@example.com"}, capturedCfg.CC)
+	assert.Equal(t, []string{"audit@example.com"}, capturedCfg.BCC)
+	assert.Equal(t, "Order ORD-555 for Alice", capturedCfg.Subject)
+	assert.Equal(t, "Hello Alice, order ORD-555 is ready.", capturedCfg.Body)
+	assert.Equal(t, "text/plain", capturedCfg.ContentType)
+	assert.Contains(t, capturedMsg, "Content-Type: text/plain\r\n")
+	assert.Contains(t, capturedMsg, "Subject: Order ORD-555 for Alice\r\n")
+	assert.Contains(t, capturedMsg, "\r\n\r\nHello Alice, order ORD-555 is ready.")
+}

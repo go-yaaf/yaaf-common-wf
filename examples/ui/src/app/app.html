@@ -112,13 +112,70 @@
                 </div>
                 <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
               </div>
+            } @else if (node.step.type === STEP_TYPE.FORK) {
+              <!-- Fork Step: Half-circle (arching input left -> straight fan-out edge right) -->
+              <div
+                class="circle-node-wrap"
+                [class.circle-selected]="selectedStepId() === node.step.id"
+              >
+                <div
+                  class="gate-half gate-fork"
+                  [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
+                  [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
+                  [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
+                >
+                  <div
+                    fNodeInput
+                    [fInputId]="'in-' + node.step.id"
+                    fInputConnectableSide="left"
+                    class="node-port port-in"
+                    title="Fork input"
+                  ></div>
+                  <div
+                    fNodeOutput
+                    [fOutputId]="'out-' + node.step.id"
+                    [fOutputMultiple]="true"
+                    fOutputConnectableSide="right"
+                    class="node-port port-out"
+                    title="Fan out to parallel branches"
+                  ></div>
+                </div>
+                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
+              </div>
+            } @else if (node.step.type === STEP_TYPE.JOIN) {
+              <!-- Join Step: Half-circle (straight fan-in edge left -> arching output right) -->
+              <div
+                class="circle-node-wrap"
+                [class.circle-selected]="selectedStepId() === node.step.id"
+              >
+                <div
+                  class="gate-half gate-join"
+                  [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
+                  [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
+                  [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
+                >
+                  <div
+                    fNodeInput
+                    [fInputId]="'in-' + node.step.id"
+                    fInputConnectableSide="left"
+                    class="node-port port-in"
+                    title="Fan in from branches"
+                  ></div>
+                  <span class="gate-mode-tag">{{ node.step.joinMode || 'ALL' }}</span>
+                  <div
+                    fNodeOutput
+                    [fOutputId]="'out-' + node.step.id"
+                    [fOutputMultiple]="true"
+                    fOutputConnectableSide="right"
+                    class="node-port port-out"
+                    title="Join output"
+                  ></div>
+                </div>
+                <div class="circle-caption">{{ node.step.name || node.step.id }}</div>
+              </div>
             } @else {
               <div
-                class="ai-node"
-                [class.node-task]="node.step.type === STEP_TYPE.TASK"
-                [class.node-fork]="node.step.type === STEP_TYPE.FORK"
-                [class.node-join]="node.step.type === STEP_TYPE.JOIN"
-                [class.node-condition]="node.step.type === STEP_TYPE.CONDITION"
+                class="ai-node node-task"
                 [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
                 [class.status-failed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.FAILED"
                 [class.status-running]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.RUNNING"
@@ -147,12 +204,16 @@
                 </div>
 
                 @if (
+                  node.step.httpConfig?.verb ||
                   stepConfigCount(node.step) > 0 ||
                   (node.step.maxRetries ?? 0) > 0 ||
                   (node.step.timeoutMs ?? 0) > 0 ||
                   (node.step.delayMs ?? 0) > 0
                 ) {
                   <div class="ai-node-chips">
+                    @if (node.step.httpConfig?.verb; as verb) {
+                      <span class="chip chip-verb">{{ verb }}</span>
+                    }
                     @if (stepConfigCount(node.step) > 0) {
                       <span class="chip">{{ stepConfigCount(node.step) }} cfg</span>
                     }
@@ -223,13 +284,6 @@
   <!-- Floating Left Palette Panel -->
   <aside class="floating-panel panel-left">
     <div class="panel-title">Components</div>
-    <input
-      class="palette-search"
-      type="search"
-      placeholder="Search steps & tasks..."
-      [ngModel]="paletteQuery()"
-      (ngModelChange)="paletteQuery.set($event)"
-    />
 
     <div class="palette-scroll">
       @if (lifecyclePalette().length > 0) {
@@ -244,7 +298,19 @@
               [fData]="item"
               (click)="onPaletteClick(item)"
             >
-              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-icon">
+                @if (item.type === STEP_TYPE.FORK) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
+                  </svg>
+                } @else if (item.type === STEP_TYPE.JOIN) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                  </svg>
+                } @else {
+                  {{ paletteIcon(item) }}
+                }
+              </span>
               <span class="palette-label">{{ item.label }}</span>
             </div>
           }
@@ -259,12 +325,23 @@
               class="palette-card"
               [class.node-fork]="item.type === STEP_TYPE.FORK"
               [class.node-join]="item.type === STEP_TYPE.JOIN"
-              [class.node-condition]="item.type === STEP_TYPE.CONDITION"
               fExternalItem
               [fData]="item"
               (click)="onPaletteClick(item)"
             >
-              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-icon">
+                @if (item.type === STEP_TYPE.FORK) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
+                  </svg>
+                } @else if (item.type === STEP_TYPE.JOIN) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                  </svg>
+                } @else {
+                  {{ paletteIcon(item) }}
+                }
+              </span>
               <span class="palette-label">{{ item.label }}</span>
             </div>
           }
@@ -281,7 +358,19 @@
               [fData]="item"
               (click)="onPaletteClick(item)"
             >
-              <span class="palette-icon">{{ paletteIcon(item) }}</span>
+              <span class="palette-icon">
+                @if (item.type === STEP_TYPE.FORK) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 17 3 A 9 9 0 0 0 17 21 Z" />
+                  </svg>
+                } @else if (item.type === STEP_TYPE.JOIN) {
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M 7 3 A 9 9 0 0 1 7 21 Z" />
+                  </svg>
+                } @else {
+                  {{ paletteIcon(item) }}
+                }
+              </span>
               <span class="palette-label">{{ item.label }}</span>
             </div>
           }
@@ -468,22 +557,9 @@
           <div class="final-note">
             Final step marks a terminal completion point of the workflow. A workflow may have one or more final steps.
           </div>
-        } @else {
-          @if (step.type === STEP_TYPE.TASK) {
-            <label class="field">
-              <span>Task Handler</span>
-              <select
-                [ngModel]="step.task ?? ''"
-                (ngModelChange)="updateSelectedStep({ task: $event })"
-              >
-                @for (t of availableTasks(); track t) {
-                  <option [value]="t">{{ taskDisplayLabel(t) }}</option>
-                }
-              </select>
-            </label>
-          }
-
-          @if (step.type === STEP_TYPE.FORK) {
+        } @else if (step.type === STEP_TYPE.FORK) {
+          <div class="task-config-card">
+            <div class="group-label">Fork Configuration</div>
             <label class="field-check">
               <input
                 type="checkbox"
@@ -492,6 +568,292 @@
               />
               <span>Fail Fast (cancel sibling branches on error)</span>
             </label>
+            <div class="placeholder-hint">
+              Executes all outgoing connectors concurrently in parallel branches and synchronizes at the matching Join step.
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Set Global Context (JSON)</span>
+            <textarea
+              rows="3"
+              [ngModel]="stepSetContextText()"
+              (ngModelChange)="applyStepSetContext($event)"
+            ></textarea>
+          </label>
+        } @else if (step.type === STEP_TYPE.JOIN) {
+          <div class="task-config-card">
+            <div class="group-label">Join Configuration</div>
+            <label class="field">
+              <span>Continue Condition</span>
+              <select
+                [ngModel]="step.joinMode ?? 'ALL'"
+                (ngModelChange)="updateSelectedStep({ joinMode: $event })"
+              >
+                <option value="ALL">ALL — Wait for all input branches</option>
+                <option value="ANY">ANY — At least one input branch</option>
+              </select>
+            </label>
+            <div class="placeholder-hint">
+              @if ((step.joinMode ?? 'ALL') === 'ANY') {
+                Continues as soon as the first incoming branch completes; slower sibling branches are canceled.
+              } @else {
+                Waits until every incoming parallel branch finishes before continuing downstream.
+              }
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Set Global Context (JSON)</span>
+            <textarea
+              rows="3"
+              [ngModel]="stepSetContextText()"
+              (ngModelChange)="applyStepSetContext($event)"
+            ></textarea>
+          </label>
+        } @else {
+          @if (step.type === STEP_TYPE.TASK) {
+            <label class="field">
+              <span>Task Handler</span>
+              <select
+                [ngModel]="step.task ?? ''"
+                (ngModelChange)="onStepTaskChange($event)"
+              >
+                @for (t of availableTasks(); track t) {
+                  <option [value]="t">{{ taskDisplayLabel(t) }}</option>
+                }
+              </select>
+            </label>
+          }
+
+          @if (step.type === STEP_TYPE.TASK && step.task === 'http.request') {
+            <!-- Dedicated HTTP Task Configuration Panel -->
+            <div class="task-config-card">
+              <div class="group-label">HTTP Configuration</div>
+
+              <label class="field">
+                <span>HTTP Verb</span>
+                <select
+                  [ngModel]="step.httpConfig?.verb ?? 'GET'"
+                  (ngModelChange)="updateHttpConfig({ verb: $event })"
+                >
+                  @for (v of httpVerbs; track v) {
+                    <option [value]="v">{{ v }}</option>
+                  }
+                </select>
+              </label>
+
+              <label class="field">
+                <span>Endpoint URL</span>
+                <input
+                  type="text"
+                  [placeholder]="'https://api.example.com/v1/orders/{{orderId}}'"
+                  [ngModel]="step.httpConfig?.endpoint ?? ''"
+                  (ngModelChange)="updateHttpConfig({ endpoint: $event })"
+                />
+              </label>
+
+              <div class="field">
+                <div class="field-label-row">
+                  <span>HTTP Headers</span>
+                  <button type="button" class="mini-add-btn" (click)="addHttpHeader()">+ Add</button>
+                </div>
+                @if (httpHeaderRows().length === 0) {
+                  <div class="empty-hint">No headers configured.</div>
+                }
+                @for (row of httpHeaderRows(); track $index) {
+                  <div class="kv-row">
+                    <input
+                      type="text"
+                      placeholder="Header"
+                      [ngModel]="row.key"
+                      (ngModelChange)="updateHttpHeader($index, 'key', $event)"
+                    />
+                    <input
+                      type="text"
+                      [placeholder]="'Value / {{ctx.token}}'"
+                      [ngModel]="row.value"
+                      (ngModelChange)="updateHttpHeader($index, 'value', $event)"
+                    />
+                    <button
+                      type="button"
+                      class="kv-del-btn"
+                      title="Remove header"
+                      (click)="removeHttpHeader($index)"
+                    >×</button>
+                  </div>
+                }
+              </div>
+
+              <label class="field">
+                <span>Body</span>
+                <textarea
+                  rows="4"
+                  [placeholder]="'{&quot;orderId&quot;:&quot;{{ctx.orderId}}&quot;}'"
+                  [ngModel]="step.httpConfig?.body ?? ''"
+                  (ngModelChange)="updateHttpConfig({ body: $event })"
+                ></textarea>
+              </label>
+
+              <label class="field-check">
+                <input
+                  type="checkbox"
+                  [ngModel]="!!step.httpConfig?.failOnErrorStatus"
+                  (ngModelChange)="updateHttpConfig({ failOnErrorStatus: $event })"
+                />
+                <span>Fail step on HTTP status &ge; 400</span>
+              </label>
+
+              <div class="placeholder-hint">
+                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{cfg.key}}' }}</code>
+              </div>
+            </div>
+          }
+
+          @if (step.type === STEP_TYPE.TASK && step.task === 'smtp.send') {
+            <div class="task-config-card">
+              <div class="group-label">SMTP Configuration</div>
+
+              <div class="field-grid">
+                <label class="field">
+                  <span>Host</span>
+                  <input
+                    type="text"
+                    [placeholder]="'smtp.example.com or {{cfg.smtpHost}}'"
+                    [ngModel]="step.smtpConfig?.host ?? ''"
+                    (ngModelChange)="updateSmtpConfig({ host: $event })"
+                  />
+                </label>
+                <label class="field">
+                  <span>Port</span>
+                  <input
+                    type="number"
+                    placeholder="587"
+                    [ngModel]="step.smtpConfig?.port ?? 587"
+                    (ngModelChange)="updateSmtpConfig({ port: +$event || 587 })"
+                  />
+                </label>
+              </div>
+
+              <div class="field-grid">
+                <label class="field">
+                  <span>User</span>
+                  <input
+                    type="text"
+                    [placeholder]="'mailer or {{cfg.smtpUser}}'"
+                    [ngModel]="step.smtpConfig?.user ?? ''"
+                    (ngModelChange)="updateSmtpConfig({ user: $event })"
+                  />
+                </label>
+                <label class="field">
+                  <span>Password</span>
+                  <input
+                    type="password"
+                    [placeholder]="'{{ctx.smtpPass}}'"
+                    [ngModel]="step.smtpConfig?.password ?? ''"
+                    (ngModelChange)="updateSmtpConfig({ password: $event })"
+                  />
+                </label>
+              </div>
+
+              <label class="field-check">
+                <input
+                  type="checkbox"
+                  [ngModel]="!!step.smtpConfig?.useTls"
+                  (ngModelChange)="updateSmtpConfig({ useTls: $event })"
+                />
+                <span>Use TLS (implicit TLS)</span>
+              </label>
+
+              <label class="field-check">
+                <input
+                  type="checkbox"
+                  [ngModel]="!!step.smtpConfig?.insecureSkipVerify"
+                  (ngModelChange)="updateSmtpConfig({ insecureSkipVerify: $event })"
+                />
+                <span>Insecure Skip Verify (dev/test only)</span>
+              </label>
+
+              <label class="field">
+                <span>From</span>
+                <input
+                  type="text"
+                  [placeholder]="'noreply@example.com'"
+                  [ngModel]="step.smtpConfig?.from ?? ''"
+                  (ngModelChange)="updateSmtpConfig({ from: $event })"
+                />
+              </label>
+
+              <label class="field">
+                <span>To (comma-separated)</span>
+                <input
+                  type="text"
+                  [placeholder]="'alice@example.com, {{step.email}}'"
+                  [ngModel]="smtpToText()"
+                  (ngModelChange)="updateSmtpAddresses('to', $event)"
+                />
+              </label>
+
+              <label class="field">
+                <span>Cc (comma-separated)</span>
+                <input
+                  type="text"
+                  placeholder="manager@example.com"
+                  [ngModel]="smtpCcText()"
+                  (ngModelChange)="updateSmtpAddresses('cc', $event)"
+                />
+              </label>
+
+              <label class="field">
+                <span>Bcc (comma-separated)</span>
+                <input
+                  type="text"
+                  placeholder="audit@example.com"
+                  [ngModel]="smtpBccText()"
+                  (ngModelChange)="updateSmtpAddresses('bcc', $event)"
+                />
+              </label>
+
+              <label class="field">
+                <span>Content Type</span>
+                <input
+                  type="text"
+                  list="smtp-content-types"
+                  placeholder="text/plain"
+                  [ngModel]="step.smtpConfig?.contentType ?? 'text/plain'"
+                  (ngModelChange)="updateSmtpConfig({ contentType: $event })"
+                />
+                <datalist id="smtp-content-types">
+                  @for (ct of smtpContentTypes; track ct) {
+                    <option [value]="ct"></option>
+                  }
+                </datalist>
+              </label>
+
+              <label class="field">
+                <span>Subject</span>
+                <input
+                  type="text"
+                  [placeholder]="'Order {{ctx.orderId}} Confirmed'"
+                  [ngModel]="step.smtpConfig?.subject ?? ''"
+                  (ngModelChange)="updateSmtpConfig({ subject: $event })"
+                />
+              </label>
+
+              <label class="field">
+                <span>Body</span>
+                <textarea
+                  rows="4"
+                  [placeholder]="'Hello {{step.name}}, your order {{ctx.orderId}} is confirmed.'"
+                  [ngModel]="step.smtpConfig?.body ?? ''"
+                  (ngModelChange)="updateSmtpConfig({ body: $event })"
+                ></textarea>
+              </label>
+
+              <div class="placeholder-hint">
+                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{cfg.key}}' }}</code>
+              </div>
+            </div>
           }
 
           <div class="field-grid">
@@ -529,14 +891,16 @@
             </label>
           </div>
 
-          <label class="field">
-            <span>Step Config (JSON)</span>
-            <textarea
-              rows="4"
-              [ngModel]="stepConfigText()"
-              (ngModelChange)="applyStepConfig($event)"
-            ></textarea>
-          </label>
+          @if (!hasDedicatedConfig(step)) {
+            <label class="field">
+              <span>Step Config (JSON)</span>
+              <textarea
+                rows="4"
+                [ngModel]="stepConfigText()"
+                (ngModelChange)="applyStepConfig($event)"
+              ></textarea>
+            </label>
+          }
 
           <label class="field">
             <span>Set Global Context (JSON)</span>

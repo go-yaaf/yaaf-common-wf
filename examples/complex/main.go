@@ -64,11 +64,11 @@ func main() {
 
 	// 3. Build the complex workflow definition:
 	//
-	//   parse-order -> fraud-check -> risk-router (CONDITION)
+	//   parse-order -> fraud-check
 	//     ├─ [riskScore >= 80] ──> reject-order (END)
 	//     ├─ [isVIP]           ──> apply-vip-discount ──┐
 	//     └─ [default]         ─────────────────────────┴─> fulfillment-fork (FORK)
-	//         ├─ Branch 1: charge-card -> billing-router (CONDITION)
+	//         ├─ Branch 1: charge-card
 	//         │     ├─ [amount > 500] -> issue-tax-invoice ──┐
 	//         │     └─ [default]      -> issue-receipt     ──┼─> fulfillment-join (JOIN)
 	//         └─ Branch 2: reserve-stock -> schedule-ship  ──┘         │
@@ -84,12 +84,10 @@ func main() {
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("parse-order", "order.parse").
 		AddTask("fraud-check", "order.fraudCheck").
-		AddCondition("risk-router").
 		AddTask("reject-order", "order.reject").
 		AddTask("apply-vip-discount", "order.vipDiscount").
 		AddFork("fulfillment-fork").
 		AddTask("charge-card", "billing.charge").
-		AddCondition("billing-router").
 		AddTask("issue-tax-invoice", "billing.taxInvoice").
 		AddTask("issue-receipt", "billing.receipt").
 		AddTask("reserve-stock", "logistics.reserve").
@@ -100,19 +98,18 @@ func main() {
 		AddFinal("rejected-end").
 		AddFinal("fulfilled-end").
 		// Workflow-level wiring
-		Chain("start", "parse-order", "fraud-check", "risk-router").
-		ConnectWhen("risk-router", "reject-order", "riskScore >= 80").
+		Chain("start", "parse-order", "fraud-check").
+		ConnectWhen("fraud-check", "reject-order", "riskScore >= 80").
 		Connect("reject-order", "rejected-end").
-		ConnectWhen("risk-router", "apply-vip-discount", "isVIP").
-		ConnectDefault("risk-router", "fulfillment-fork").
+		ConnectWhen("fraud-check", "apply-vip-discount", "isVIP").
+		ConnectDefault("fraud-check", "fulfillment-fork").
 		Connect("apply-vip-discount", "fulfillment-fork").
 		// Fork into 2 parallel branches
 		Connect("fulfillment-fork", "charge-card").
 		Connect("fulfillment-fork", "reserve-stock").
 		// Branch 1 (billing with its own conditional route)
-		Connect("charge-card", "billing-router").
-		ConnectWhen("billing-router", "issue-tax-invoice", "amount > 500").
-		ConnectDefault("billing-router", "issue-receipt").
+		ConnectWhen("charge-card", "issue-tax-invoice", "amount > 500").
+		ConnectDefault("charge-card", "issue-receipt").
 		Connect("issue-tax-invoice", "fulfillment-join").
 		Connect("issue-receipt", "fulfillment-join").
 		// Branch 2 (logistics sequential steps)

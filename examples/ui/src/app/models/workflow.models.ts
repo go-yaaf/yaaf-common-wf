@@ -3,9 +3,8 @@ export const STEP_TYPE = {
   TASK: 1,
   FORK: 2,
   JOIN: 3,
-  CONDITION: 4,
-  INITIAL: 5,
-  FINAL: 6,
+  INITIAL: 4,
+  FINAL: 5,
 } as const;
 
 export type StepTypeCode = (typeof STEP_TYPE)[keyof typeof STEP_TYPE];
@@ -30,6 +29,35 @@ export const WORKFLOW_STATUS = {
 
 export type WorkflowStatusCode = (typeof WORKFLOW_STATUS)[keyof typeof WORKFLOW_STATUS];
 
+export type HttpVerb = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+export type JoinMode = 'ALL' | 'ANY';
+
+export interface HttpTaskConfig {
+  verb: HttpVerb;
+  endpoint: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutSec?: number;
+  failOnErrorStatus?: boolean;
+}
+
+export interface SmtpTaskConfig {
+  host: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  useTls?: boolean;
+  insecureSkipVerify?: boolean;
+  from: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body?: string;
+  contentType?: string;
+}
+
 export interface NodePosition {
   x: number;
   y: number;
@@ -42,10 +70,13 @@ export interface StepDefinition {
   task?: string;
   trigger?: TriggerTypeCode;
   failFast?: boolean;
+  joinMode?: JoinMode;
   delayMs?: number;
   timeoutMs?: number;
   maxRetries?: number;
   retryDelayMs?: number;
+  httpConfig?: HttpTaskConfig;
+  smtpConfig?: SmtpTaskConfig;
   config?: Record<string, unknown>;
   setContext?: Record<string, unknown>;
 }
@@ -147,8 +178,6 @@ export function stepTypeLabel(code: StepTypeCode): string {
       return 'FORK';
     case STEP_TYPE.JOIN:
       return 'JOIN';
-    case STEP_TYPE.CONDITION:
-      return 'CONDITION';
     case STEP_TYPE.INITIAL:
       return 'INITIAL';
     case STEP_TYPE.FINAL:

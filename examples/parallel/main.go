@@ -72,7 +72,6 @@ func main() {
 		// Flat list of independent steps
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("validate", "order.validate").
-		AddCondition("check-amount").
 		AddTask("review", "order.review").
 		AddFork("fulfillment-fork").
 		AddTask("charge", "payment.charge").
@@ -81,9 +80,9 @@ func main() {
 		AddTask("notify", "order.notify").
 		AddFinal("end").
 		// Workflow-level wiring
-		Chain("start", "validate", "check-amount").
-		ConnectWhen("check-amount", "review", "amount > 1000").
-		ConnectDefault("check-amount", "fulfillment-fork").
+		Connect("start", "validate").
+		ConnectWhen("validate", "review", "amount > 1000").
+		ConnectDefault("validate", "fulfillment-fork").
 		Connect("review", "fulfillment-fork").
 		Connect("fulfillment-fork", "charge").
 		Connect("fulfillment-fork", "reserve").

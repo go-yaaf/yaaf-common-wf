@@ -13,19 +13,35 @@ tasks.MustRegisterAll(reg) // registers "http.request"
 reg.MustRegister(httptask.TaskName, httptask.New(customClient))
 ```
 
-## Configuration Variables
+## Typed Configuration (`model.HttpTaskConfig`)
 
-All configuration keys can be placed in **step `Config`** or shared across steps in **workflow `Config`** (step-level overrides workflow-level).
+Configure the HTTP task using `model.HttpTaskConfig` on `StepDefinition.HttpConfig` (via `workflow.WithHttpConfig(...)` in Go or the dedicated HTTP Configuration panel in the UI):
 
-| Constant | Key | Type | Required | Default / Behavior |
+| Field | JSON Key | Type | Required | Default / Behavior |
 | --- | --- | --- | --- | --- |
-| `httptask.ConfigEndpoint` | `endpoint` | `string` | Yes (or `url`) | Target HTTP/REST URL |
-| `httptask.ConfigURL` | `url` | `string` | Alias | Alias for `endpoint` |
-| `httptask.ConfigMethod` | `method` | `string` | No | `GET` (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, etc.) |
-| `httptask.ConfigBody` | `body` | `string`, `[]byte`, `json.RawMessage`, or JSON object | No | On `POST`/`PUT`/`PATCH`, falls back to the previous step's JSON output if omitted |
-| `httptask.ConfigHeaders` | `headers` | `map[string]string`, `entity.Json`, or `[]string` (`"Key: Value"`) | No | Automatically sets `Content-Type: application/json` for JSON bodies when not provided |
-| `httptask.ConfigTimeoutSec` | `timeoutSec` | `int` | No | `30` seconds (you can also use step-level `workflow.WithTimeout(...)`) |
-| `httptask.ConfigFailOnErrorStatus` | `failOnErrorStatus` | `bool` | No | `false` — when `true`, HTTP status codes `>= 400` fail the step (enabling step retries) |
+| `Verb` | `verb` | `model.HttpVerb` (`GET`, `POST`, `PUT`, `DELETE`) | No | `GET` |
+| `Endpoint` | `endpoint` | `string` | Yes | Target HTTP/REST URL |
+| `Headers` | `headers` | `map[string]string` | No | Automatically sets `Content-Type: application/json` for JSON bodies when not provided |
+| `Body` | `body` | `string` | No | Request payload; on `POST`/`PUT`, falls back to the previous step's JSON output if omitted |
+| `TimeoutSec` | `timeoutSec` | `int` | No | `30` seconds (you can also use step-level `workflow.WithTimeout(...)`) |
+| `FailOnErrorStatus` | `failOnErrorStatus` | `bool` | No | `false` — when `true`, HTTP status codes `>= 400` fail the step (enabling step retries) |
+
+### Runtime Placeholders
+
+Every string field in `HttpTaskConfig` (`Verb`, `Endpoint`, header keys and values, and `Body`) supports `{{...}}` placeholders resolved at runtime:
+
+| Syntax | Source |
+| --- | --- |
+| `{{ctx.path}}` | Workflow runtime `GlobalContext` (dot-separated nested paths supported) |
+| `{{cfg.path}}` | Merged static workflow & step `Config` |
+| `{{step.path}}` / `{{input.path}}` / `{{$.path}}` | Current step JSON input (output of the previous step or workflow input) |
+| `{{path}}` | Auto-lookup order: step input → `GlobalContext` → static `Config` |
+
+If a placeholder cannot be resolved, it is left unchanged.
+
+### Legacy Generic `Config` Fallback
+
+If `StepDefinition.HttpConfig` is `nil`, the task falls back to reading `endpoint` (or `url`), `method`, `body`, `headers`, `timeoutSec`, and `failOnErrorStatus` from merged step/workflow `Config` (also with `{{...}}` placeholder resolution).
 
 ## Output JSON Schema
 
@@ -50,18 +66,25 @@ All configuration keys can be placed in **step `Config`** or shared across steps
 
 ```go
 def, err := workflow.NewBuilder("create-order", "Create Order").
-	Config(httptask.ConfigHeaders, entity.Json{
-		"Authorization": "Bearer secret-token",
-	}).
+	Config("apiBaseUrl", "https://api.example.com/v1").
+	AddInitial("start", model.TriggerManual).
 	AddTask("post-order", httptask.TaskName,
-		workflow.WithConfig(httptask.ConfigMethod, "POST"),
-		workflow.WithConfig(httptask.ConfigEndpoint, "https://api.example.com/v1/orders"),
-		workflow.WithConfig(httptask.ConfigBody, entity.Json{"item": "book", "qty": 2}),
-		workflow.WithConfig(httptask.ConfigFailOnErrorStatus, true),
+		workflow.WithHttpConfig(model.HttpTaskConfig{
+			Verb:     model.HttpVerbs.POST,
+			Endpoint: "{{cfg.apiBaseUrl}}/orders/{{step.orderId}}",
+			Headers: map[string]string{
+				"Authorization": "Bearer {{ctx.authToken}}",
+				"X-Tenant-Id":   "{{tenantId}}",
+			},
+			Body:              `{"item":"{{step.item}}","qty":{{step.qty}}}`,
+			FailOnErrorStatus: true,
+		}),
 		workflow.WithRetry(3, 500*time.Millisecond),
 		workflow.WithTimeout(10*time.Second),
 		workflow.WithSetContext("createdOrderId", "$.body.id"),
 	).
-	Start("post-order").
+	AddFinal("end").
+	Connect("start", "post-order").
+	Connect("post-order", "end").
 	Build()
 ```

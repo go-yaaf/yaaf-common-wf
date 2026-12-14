@@ -81,12 +81,11 @@ func TestHTTPTaskPostJSONAndConditionalRoute(t *testing.T) {
 			workflow.WithConfig(httptask.ConfigEndpoint, "https://api.example.com/v1/orders"),
 			workflow.WithConfig(httptask.ConfigBody, entity.Json{"item": "book", "qty": 2}),
 		).
-		AddCondition("check-status").
 		AddTask("extract-body", "handle.created").
 		AddFinal("end").
-		Chain("start", "create-order", "check-status").
-		ConnectWhen("check-status", "extract-body", "statusCode == 201").
-		ConnectDefault("check-status", "end").
+		Connect("start", "create-order").
+		ConnectWhen("create-order", "extract-body", "statusCode == 201").
+		ConnectDefault("create-order", "end").
 		Connect("extract-body", "end").
 		Build()
 	require.NoError(t, err)
@@ -166,4 +165,72 @@ func TestHTTPTaskPlainTextResponseAndFailOnErrorStatus(t *testing.T) {
 	inst, err = engine.Run(context.Background(), failDef, nil)
 	require.Error(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
+}
+
+func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
+	var capturedMethod, capturedURL, capturedAuth, capturedTenant, capturedBody string
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			capturedMethod = req.Method
+			capturedURL = req.URL.String()
+			capturedAuth = req.Header.Get("Authorization")
+			capturedTenant = req.Header.Get("X-Tenant")
+			b, _ := io.ReadAll(req.Body)
+			capturedBody = string(b)
+
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader(`{"updated":true}`)),
+			}, nil
+		}),
+	}
+
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister(httptask.TaskName, httptask.New(client))
+	reg.MustRegister("prepare", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		workflow.SetVar(ctx, "authToken", "tok-999")
+		workflow.SetVar(ctx, "tenant", "acme")
+		return in, nil
+	})
+
+	def, err := workflow.NewBuilder("http-typed", "Typed HTTP with Placeholders").
+		Config("apiHost", "https://api.acme.io").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("prepare", "prepare").
+		AddTask("update-order", httptask.TaskName,
+			workflow.WithHttpConfig(model.HttpTaskConfig{
+				Verb:     model.HttpVerbs.PUT,
+				Endpoint: "{{cfg.apiHost}}/v1/orders/{{step.orderId}}",
+				Headers: map[string]string{
+					"Authorization": "Bearer {{ctx.authToken}}",
+					"X-Tenant":      "{{tenant}}",
+				},
+				Body:              `{"status":"{{status}}","orderId":"{{orderId}}"}`,
+				FailOnErrorStatus: true,
+			}),
+		).
+		AddFinal("end").
+		Chain("start", "prepare", "update-order", "end").
+		Build()
+	require.NoError(t, err)
+
+	// Verify JSON serialization round-trip preserves typed HttpConfig
+	raw, err := workflow.ToJSON(def)
+	require.NoError(t, err)
+	reloaded, err := workflow.FromJSON(raw)
+	require.NoError(t, err)
+
+	engine := newTestEngine(t, reg)
+	inst, err := engine.Run(context.Background(), reloaded, json.RawMessage(`{"orderId":"ORD-88","status":"shipped"}`))
+	require.NoError(t, err)
+
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+	assert.Equal(t, "PUT", capturedMethod)
+	assert.Equal(t, "https://api.acme.io/v1/orders/ORD-88", capturedURL)
+	assert.Equal(t, "Bearer tok-999", capturedAuth)
+	assert.Equal(t, "acme", capturedTenant)
+	assert.JSONEq(t, `{"status":"shipped","orderId":"ORD-88"}`, capturedBody)
 }

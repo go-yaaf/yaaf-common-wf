@@ -173,15 +173,14 @@ func TestEngineConditionalRoutes(t *testing.T) {
 	def, err := workflow.NewBuilder("cond-wf", "Conditional Routing").
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("check", "order.check").
-		AddCondition("router").
 		AddTask("vip-path", "route.vip").
 		AddTask("review-path", "route.review").
 		AddTask("standard-path", "route.standard").
 		AddFinal("end").
-		Chain("start", "check", "router").
-		ConnectWhen("router", "vip-path", "isVIP").
-		ConnectWhen("router", "review-path", "amount > 1000").
-		ConnectDefault("router", "standard-path").
+		Connect("start", "check").
+		ConnectWhen("check", "vip-path", "isVIP").
+		ConnectWhen("check", "review-path", "amount > 1000").
+		ConnectDefault("check", "standard-path").
 		Connect("vip-path", "end").
 		Connect("review-path", "end").
 		Connect("standard-path", "end").
@@ -449,7 +448,6 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 		AddTask("a", "branch.a").
 		AddTask("b", "branch.b").
 		AddJoin("join").
-		AddCondition("check").
 		AddTask("escalate", "escalate").
 		AddFinal("end").
 		Chain("start", "init", "fork").
@@ -457,9 +455,8 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 		Connect("fork", "b").
 		Connect("a", "join").
 		Connect("b", "join").
-		Connect("join", "check").
-		ConnectWhen("check", "escalate", "shouldEscalate").
-		ConnectDefault("check", "end").
+		ConnectWhen("join", "escalate", "shouldEscalate").
+		ConnectDefault("join", "end").
 		Connect("escalate", "end").
 		Build()
 	require.NoError(t, err)
@@ -539,5 +536,164 @@ func TestEngineStepDelayRetryTimeoutAndSetContext(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
+	})
+}
+
+func TestEngineJoinAnyAndAllModes(t *testing.T) {
+	t.Run("ANY mode continues after fastest branch and cancels slow sibling", func(t *testing.T) {
+		var slowCanceled atomic.Bool
+		slowStarted := make(chan struct{})
+
+		reg := workflow.NewTaskRegistry()
+		reg.MustRegister("fast.branch", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			<-slowStarted
+			time.Sleep(10 * time.Millisecond)
+			return json.RawMessage(`{"winner":"fast"}`), nil
+		})
+		reg.MustRegister("slow.branch", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			close(slowStarted)
+			select {
+			case <-ctx.Done():
+				slowCanceled.Store(true)
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return json.RawMessage(`{"winner":"slow"}`), nil
+			}
+		})
+
+		def, err := workflow.NewBuilder("join-any-fast", "Join Any Fast").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddFork("fork").
+			AddTask("fast", "fast.branch").
+			AddTask("slow", "slow.branch").
+			AddJoinAny("join").
+			AddFinal("end").
+			Connect("start", "fork").
+			Connect("fork", "fast").
+			Connect("fork", "slow").
+			Connect("fast", "join").
+			Connect("slow", "join").
+			Connect("join", "end").
+			Build()
+		require.NoError(t, err)
+
+		engine := newTestEngine(t, reg)
+		start := time.Now()
+		inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
+		require.NoError(t, err)
+
+		assert.Less(t, time.Since(start), 500*time.Millisecond)
+		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+		assert.JSONEq(t, `{"fast":{"winner":"fast"}}`, string(inst.Output))
+		require.Eventually(t, func() bool { return slowCanceled.Load() }, time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("ANY mode succeeds if one branch fails and another succeeds, fails if all fail", func(t *testing.T) {
+		reg := workflow.NewTaskRegistry()
+		reg.MustRegister("ok.branch", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			time.Sleep(15 * time.Millisecond)
+			return json.RawMessage(`{"ok":true}`), nil
+		})
+		reg.MustRegister("err.branch", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			return nil, errors.New("branch error")
+		})
+
+		oneOKDef, err := workflow.NewBuilder("join-any-one-ok", "Join Any One OK").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddFork("fork").
+			AddTask("good", "ok.branch").
+			AddTask("bad", "err.branch").
+			AddJoin("join", workflow.WithJoinMode(model.JoinModes.ANY)).
+			AddFinal("end").
+			Connect("start", "fork").
+			Connect("fork", "good").
+			Connect("fork", "bad").
+			Connect("good", "join").
+			Connect("bad", "join").
+			Connect("join", "end").
+			Build()
+		require.NoError(t, err)
+
+		engine := newTestEngine(t, reg)
+		inst, err := engine.Run(context.Background(), oneOKDef, json.RawMessage(`{}`))
+		require.NoError(t, err)
+		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+		assert.JSONEq(t, `{"good":{"ok":true}}`, string(inst.Output))
+
+		allFailDef, err := workflow.NewBuilder("join-any-all-fail", "Join Any All Fail").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddFork("fork").
+			AddTask("bad1", "err.branch").
+			AddTask("bad2", "err.branch").
+			AddJoinAny("join").
+			AddFinal("end").
+			Connect("start", "fork").
+			Connect("fork", "bad1").
+			Connect("fork", "bad2").
+			Connect("bad1", "join").
+			Connect("bad2", "join").
+			Connect("join", "end").
+			Build()
+		require.NoError(t, err)
+
+		inst, err = engine.Run(context.Background(), allFailDef, json.RawMessage(`{}`))
+		require.Error(t, err)
+		assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
+	})
+
+	t.Run("XOR convergence enforces ALL vs ANY join mode", func(t *testing.T) {
+		reg := workflow.NewTaskRegistry()
+		reg.MustRegister("decide", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {
+			return in, nil
+		})
+		reg.MustRegister("path.b", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"path":"b"}`), nil
+		})
+		reg.MustRegister("path.c", func(_ context.Context, _ json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"path":"c"}`), nil
+		})
+
+		engine := newTestEngine(t, reg)
+
+		allDef, err := workflow.NewBuilder("xor-join-all", "XOR Join ALL").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddTask("a", "decide").
+			AddTask("b", "path.b").
+			AddTask("c", "path.c").
+			AddJoin("join").
+			AddFinal("end").
+			Connect("start", "a").
+			ConnectWhen("a", "b", "go == 'b'").
+			ConnectDefault("a", "c").
+			Connect("b", "join").
+			Connect("c", "join").
+			Connect("join", "end").
+			Build()
+		require.NoError(t, err)
+
+		inst, err := engine.Run(context.Background(), allDef, json.RawMessage(`{"go":"b"}`))
+		require.Error(t, err)
+		assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
+
+		anyDef, err := workflow.NewBuilder("xor-join-any", "XOR Join ANY").
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddTask("a", "decide").
+			AddTask("b", "path.b").
+			AddTask("c", "path.c").
+			AddJoinAny("join").
+			AddFinal("end").
+			Connect("start", "a").
+			ConnectWhen("a", "b", "go == 'b'").
+			ConnectDefault("a", "c").
+			Connect("b", "join").
+			Connect("c", "join").
+			Connect("join", "end").
+			Build()
+		require.NoError(t, err)
+
+		inst, err = engine.Run(context.Background(), anyDef, json.RawMessage(`{"go":"b"}`))
+		require.NoError(t, err)
+		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+		assert.JSONEq(t, `{"path":"b"}`, string(inst.Output))
 	})
 }

@@ -5,9 +5,9 @@ Lightweight Go workflow engine library for the [go-yaaf](https://github.com/go-y
 ## Features
 
 * **Decoupled Steps & Workflow-Level Wiring**: Steps are a flat list of independent `StepDefinition`s unaware of predecessors or successors. All routing (sequential, fork/join, and conditional transitions) is managed at the workflow level via `Transition`s and orchestrated by the workflow engine controller.
-* **Sequential, Parallel (Fork/Join) & Conditional Routes**: Supports `TASK`, `FORK`, `JOIN`, and `CONDITION` steps. Conditional transitions support both built-in JSON field expressions (e.g. `amount > 1000`, `tier == 'vip'`) and registered Go `ConditionFunc` predicates.
+* **Sequential, Parallel (Fork/Join) & Conditional Routes**: Supports `INITIAL`, `TASK`, `FORK`, `JOIN`, and `FINAL` steps. Conditional transitions on any connector support both built-in JSON field expressions (e.g. `amount > 1000`, `tier == 'vip'`) and registered Go `ConditionFunc` predicates.
 * **JSON Input / Output Pipeline**: Each step receives JSON input and produces JSON output. Includes `TypedTask[In, Out]` and `TypedCondition[In]` for strongly-typed Go functions.
-* **Programmatic Workflow Builder & JSON Codec**: Fluent `NewBuilder` API (`AddTask`, `AddFork`, `AddJoin`, `AddCondition`, `Connect`, `ConnectWhen`, `ConnectDefault`, `Chain`) plus `ToJSON`, `FromJSON`, `SaveToFile`, and `LoadFromFile` with DAG cycle validation.
+* **Programmatic Workflow Builder & JSON Codec**: Fluent `NewBuilder` API (`AddInitial`, `AddTask`, `AddFork`, `AddJoin`, `AddFinal`, `Connect`, `ConnectWhen`, `ConnectDefault`, `Chain`) plus `ToJSON`, `FromJSON`, `SaveToFile`, and `LoadFromFile` with DAG cycle validation.
 * **Instance Tracking & Logging**: Tracks every `WorkflowInstance` and per-step `StepInstance` (`BaseEntityEx` entities in `model/`) and logs lifecycle events via `github.com/go-yaaf/yaaf-common/logger`.
 * **yaaf-common Persistence**: Uses `store/yaafdb` backed directly by the host's `yaaf-common/database.IDatabase`.
 
@@ -41,24 +41,24 @@ reg.MustRegister("order.notify", workflow.TypedTask(notifyCustomer))
 // 3. Define independent steps and wire them at the workflow level.
 def, err := workflow.NewBuilder("order-processing", "Order Processing").
 	Version("1.0").
+	AddInitial("start", model.TriggerTypeCodes.MANUAL).
 	AddTask("validate", "order.validate").
-	AddCondition("check-amount").
 	AddTask("review", "order.review").
 	AddFork("fulfillment-fork").
 	AddTask("charge", "payment.charge").
 	AddTask("reserve", "inventory.reserve").
 	AddJoin("fulfillment-join").
 	AddTask("notify", "order.notify").
-	Start("validate").
-	Connect("validate", "check-amount").
-	ConnectWhen("check-amount", "review", "amount > 1000").
-	ConnectDefault("check-amount", "fulfillment-fork").
+	AddFinal("end").
+	Connect("start", "validate").
+	ConnectWhen("validate", "review", "amount > 1000").
+	ConnectDefault("validate", "fulfillment-fork").
 	Connect("review", "fulfillment-fork").
 	Connect("fulfillment-fork", "charge").
 	Connect("fulfillment-fork", "reserve").
 	Connect("charge", "fulfillment-join").
 	Connect("reserve", "fulfillment-join").
-	Connect("fulfillment-join", "notify").
+	Chain("fulfillment-join", "notify", "end").
 	Build()
 
 // 4. Inject the store into the engine and run.

@@ -373,13 +373,6 @@ f-flow {
   color: #0d9488;
 }
 
-.node-condition .ai-node-icon,
-.node-condition .palette-icon,
-.mini-icon.node-condition {
-  background: #fffbeb;
-  color: #d97706;
-}
-
 .node-initial .palette-icon,
 .mini-icon.node-initial {
   background: #e0f2fe;
@@ -439,17 +432,61 @@ f-flow {
 
 .circle-final {
   position: relative;
-  width: 56px;
-  height: 56px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: #16a34a;
-  border: 3px solid #15803d;
-  box-shadow: 0 4px 14px rgba(22, 163, 74, 0.28);
+  border: 2px solid #15803d;
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.28);
   transition: box-shadow 0.15s, transform 0.15s;
 }
 
+/* Fork (arching input left, flat fan-out right) & Join (flat fan-in left, arching output right) half-circles */
+.gate-half {
+  position: relative;
+  width: 32px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-node);
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+
+.gate-fork {
+  border-radius: 32px 0 0 32px;
+  background: #ecfdf5;
+  border: 3px solid #059669;
+  color: #059669;
+}
+
+.gate-join {
+  border-radius: 0 32px 32px 0;
+  background: #f0fdfa;
+  border: 3px solid #0d9488;
+  color: #0d9488;
+}
+
+.gate-mode-tag {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  padding-right: 3px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gate-half .port-in {
+  left: -9px;
+}
+
+.gate-half .port-out {
+  right: -9px;
+}
+
 .circle-selected .circle-initial,
-.circle-selected .circle-final {
+.circle-selected .circle-final,
+.circle-selected .gate-half {
   box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28), var(--shadow-node);
 }
 
@@ -554,6 +591,90 @@ f-flow {
   background: #eef2f6;
   padding: 2px 6px;
   border-radius: 6px;
+}
+
+.chip-verb {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.task-config-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mini-add-btn {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mini-add-btn:hover {
+  background: #dbeafe;
+}
+
+.empty-hint {
+  font-size: 11px;
+  color: #94a3b8;
+  font-style: italic;
+  padding: 2px 0;
+}
+
+.kv-row {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 24px;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.kv-row input {
+  min-width: 0;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.kv-del-btn {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.kv-del-btn:hover {
+  background: #fee2e2;
+}
+
+.placeholder-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.placeholder-hint code {
+  background: #eef2f6;
+  color: #334155;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10px;
 }
 
 /* Execution Status Highlights */

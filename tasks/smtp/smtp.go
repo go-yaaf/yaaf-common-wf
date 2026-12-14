@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-yaaf/yaaf-common-wf/model"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -41,7 +42,7 @@ const (
 const (
 	defaultSMTPPort        = 587
 	defaultSMTPTimeout     = 30 * time.Second
-	defaultSMTPContentType = "text/plain; charset=UTF-8"
+	defaultSMTPContentType = "text/plain"
 )
 
 // Config holds the resolved configuration for a single SMTP send invocation.
@@ -122,8 +123,109 @@ func New(sender Sender) workflow.TaskFunc {
 }
 
 func resolveSMTPConfig(ctx context.Context, input json.RawMessage) (Config, error) {
+	if step, ok := workflow.StepFromContext(ctx); ok && step.SmtpConfig != nil {
+		return resolveFromTypedConfig(ctx, input, step.SmtpConfig)
+	}
+	return resolveFromLegacyConfig(ctx, input)
+}
+
+func resolveFromTypedConfig(ctx context.Context, input json.RawMessage, sc *model.SmtpTaskConfig) (Config, error) {
+	resolve := func(s string) string {
+		return workflow.ResolvePlaceholders(ctx, input, s)
+	}
+
+	host := strings.TrimSpace(resolve(sc.Host))
+	if host == "" {
+		return Config{}, fmt.Errorf("smtp task: missing required config %q", "host")
+	}
+
+	port := sc.Port
+	if port <= 0 {
+		port = defaultSMTPPort
+	}
+
+	username := resolve(sc.User)
+	password := resolve(sc.Password)
+
+	useTLS := sc.UseTLS
+	if !useTLS && port == 465 {
+		useTLS = true
+	}
+
+	timeout := defaultSMTPTimeout
+	if sec, hasTimeout := workflow.GetConfigInt(ctx, ConfigTimeoutSec); hasTimeout && sec > 0 {
+		timeout = time.Duration(sec) * time.Second
+	}
+
+	from := strings.TrimSpace(resolve(sc.From))
+	if from == "" {
+		return Config{}, fmt.Errorf("smtp task: missing required config %q", "from")
+	}
+
+	to := resolveTypedAddressList(ctx, input, sc.To)
+	if len(to) == 0 {
+		return Config{}, fmt.Errorf("smtp task: missing required config %q", "to")
+	}
+	cc := resolveTypedAddressList(ctx, input, sc.Cc)
+	bcc := resolveTypedAddressList(ctx, input, sc.Bcc)
+
+	subject := resolve(sc.Subject)
+	if strings.TrimSpace(subject) == "" {
+		return Config{}, fmt.Errorf("smtp task: missing required config %q", "subject")
+	}
+
+	body := resolve(sc.Body)
+	if body == "" && len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+		body = string(input)
+	}
+
+	contentType := strings.TrimSpace(resolve(sc.ContentType))
+	if contentType == "" {
+		contentType = defaultSMTPContentType
+	}
+
+	return Config{
+		Host:               host,
+		Port:               port,
+		Username:           username,
+		Password:           password,
+		UseTLS:             useTLS,
+		InsecureSkipVerify: sc.InsecureSkipVerify,
+		Timeout:            timeout,
+		From:               from,
+		To:                 to,
+		CC:                 cc,
+		BCC:                bcc,
+		Subject:            subject,
+		Body:               body,
+		ContentType:        contentType,
+	}, nil
+}
+
+func resolveTypedAddressList(ctx context.Context, input json.RawMessage, items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	var addrs []string
+	for _, raw := range items {
+		resolved := workflow.ResolvePlaceholders(ctx, input, raw)
+		for _, part := range strings.Split(resolved, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				addrs = append(addrs, trimmed)
+			}
+		}
+	}
+	return addrs
+}
+
+func resolveFromLegacyConfig(ctx context.Context, input json.RawMessage) (Config, error) {
+	resolve := func(s string) string {
+		return workflow.ResolvePlaceholders(ctx, input, s)
+	}
+
 	host, ok := workflow.GetConfigString(ctx, ConfigHost)
-	if !ok || strings.TrimSpace(host) == "" {
+	host = strings.TrimSpace(resolve(host))
+	if !ok || host == "" {
 		return Config{}, fmt.Errorf("smtp task: missing required config %q", ConfigHost)
 	}
 
@@ -133,7 +235,9 @@ func resolveSMTPConfig(ctx context.Context, input json.RawMessage) (Config, erro
 	}
 
 	username, _ := workflow.GetConfigString(ctx, ConfigUsername)
+	username = resolve(username)
 	password, _ := workflow.GetConfigString(ctx, ConfigPassword)
+	password = resolve(password)
 
 	useTLS, hasUseTLS := workflow.GetConfigBool(ctx, ConfigUseTLS)
 	if !hasUseTLS && port == 465 {
@@ -147,11 +251,12 @@ func resolveSMTPConfig(ctx context.Context, input json.RawMessage) (Config, erro
 	}
 
 	from, ok := workflow.GetConfigString(ctx, ConfigFrom)
-	if !ok || strings.TrimSpace(from) == "" {
+	from = strings.TrimSpace(resolve(from))
+	if !ok || from == "" {
 		return Config{}, fmt.Errorf("smtp task: missing required config %q", ConfigFrom)
 	}
 
-	to, err := resolveAddressList(ctx, ConfigTo)
+	to, err := resolveAddressList(ctx, input, ConfigTo)
 	if err != nil {
 		return Config{}, err
 	}
@@ -159,39 +264,43 @@ func resolveSMTPConfig(ctx context.Context, input json.RawMessage) (Config, erro
 		return Config{}, fmt.Errorf("smtp task: missing required config %q", ConfigTo)
 	}
 
-	cc, err := resolveAddressList(ctx, ConfigCC)
+	cc, err := resolveAddressList(ctx, input, ConfigCC)
 	if err != nil {
 		return Config{}, err
 	}
-	bcc, err := resolveAddressList(ctx, ConfigBCC)
+	bcc, err := resolveAddressList(ctx, input, ConfigBCC)
 	if err != nil {
 		return Config{}, err
 	}
 
 	subject, ok := workflow.GetConfigString(ctx, ConfigSubject)
+	subject = resolve(subject)
 	if !ok || strings.TrimSpace(subject) == "" {
 		return Config{}, fmt.Errorf("smtp task: missing required config %q", ConfigSubject)
 	}
 
 	body, hasBody := workflow.GetConfigString(ctx, ConfigBody)
-	if !hasBody && len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+	if hasBody {
+		body = resolve(body)
+	} else if len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
 		body = string(input)
 	}
 
 	contentType, ok := workflow.GetConfigString(ctx, ConfigContentType)
-	if !ok || strings.TrimSpace(contentType) == "" {
+	contentType = strings.TrimSpace(resolve(contentType))
+	if !ok || contentType == "" {
 		contentType = defaultSMTPContentType
 	}
 
 	return Config{
-		Host:               strings.TrimSpace(host),
+		Host:               host,
 		Port:               port,
 		Username:           username,
 		Password:           password,
 		UseTLS:             useTLS,
 		InsecureSkipVerify: insecureSkipVerify,
 		Timeout:            timeout,
-		From:               strings.TrimSpace(from),
+		From:               from,
 		To:                 to,
 		CC:                 cc,
 		BCC:                bcc,
@@ -201,7 +310,7 @@ func resolveSMTPConfig(ctx context.Context, input json.RawMessage) (Config, erro
 	}, nil
 }
 
-func resolveAddressList(ctx context.Context, key string) ([]string, error) {
+func resolveAddressList(ctx context.Context, input json.RawMessage, key string) ([]string, error) {
 	raw, exists := workflow.GetConfig(ctx, key)
 	if !exists || raw == nil {
 		return nil, nil
@@ -209,21 +318,28 @@ func resolveAddressList(ctx context.Context, key string) ([]string, error) {
 	var addrs []string
 	switch v := raw.(type) {
 	case string:
-		for _, part := range strings.Split(v, ",") {
+		resolved := workflow.ResolvePlaceholders(ctx, input, v)
+		for _, part := range strings.Split(resolved, ",") {
 			if trimmed := strings.TrimSpace(part); trimmed != "" {
 				addrs = append(addrs, trimmed)
 			}
 		}
 	case []string:
 		for _, a := range v {
-			if trimmed := strings.TrimSpace(a); trimmed != "" {
-				addrs = append(addrs, trimmed)
+			resolved := workflow.ResolvePlaceholders(ctx, input, a)
+			for _, part := range strings.Split(resolved, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					addrs = append(addrs, trimmed)
+				}
 			}
 		}
 	case []any:
 		for _, item := range v {
-			if trimmed := strings.TrimSpace(fmt.Sprint(item)); trimmed != "" {
-				addrs = append(addrs, trimmed)
+			resolved := workflow.ResolvePlaceholders(ctx, input, fmt.Sprint(item))
+			for _, part := range strings.Split(resolved, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					addrs = append(addrs, trimmed)
+				}
 			}
 		}
 	default:
