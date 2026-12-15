@@ -72,11 +72,11 @@ func TestHTTPTaskPostJSONAndConditionalRoute(t *testing.T) {
 	})
 
 	def, err := workflow.NewBuilder("http-demo", "HTTP Demo").
-		Config(httptask.ConfigHeaders, entity.Json{
-			"Authorization": "Bearer secret-token",
-		}).
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("create-order", httptask.TaskName,
+			workflow.WithConfig(httptask.ConfigHeaders, entity.Json{
+				"Authorization": "Bearer secret-token",
+			}),
 			workflow.WithConfig(httptask.ConfigMethod, "POST"),
 			workflow.WithConfig(httptask.ConfigEndpoint, "https://api.example.com/v1/orders"),
 			workflow.WithConfig(httptask.ConfigBody, entity.Json{"item": "book", "qty": 2}),
@@ -193,6 +193,7 @@ func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 	reg.MustRegister("prepare", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
 		workflow.SetVar(ctx, "authToken", "tok-999")
 		workflow.SetVar(ctx, "tenant", "acme")
+		workflow.SetVar(ctx, "approved", true)
 		return in, nil
 	})
 
@@ -203,12 +204,12 @@ func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 		AddTask("update-order", httptask.TaskName,
 			workflow.WithHttpConfig(model.HttpTaskConfig{
 				Verb:     model.HttpVerbs.PUT,
-				Endpoint: "{{cfg.apiHost}}/v1/orders/{{step.orderId}}",
+				Endpoint: "{{config.apiHost}}/v1/orders/{{step.orderId}}",
 				Headers: map[string]string{
 					"Authorization": "Bearer {{ctx.authToken}}",
 					"X-Tenant":      "{{tenant}}",
 				},
-				Body:              `{"status":"{{status}}","orderId":"{{orderId}}"}`,
+				Body:              `{"status":"{{status}}","orderId":"{{orderId}}","amount":{{step.amount}},"approved":{{ctx.approved}},"items":{{step.items}}}`,
 				FailOnErrorStatus: true,
 			}),
 		).
@@ -224,7 +225,7 @@ func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 	require.NoError(t, err)
 
 	engine := newTestEngine(t, reg)
-	inst, err := engine.Run(context.Background(), reloaded, json.RawMessage(`{"orderId":"ORD-88","status":"shipped"}`))
+	inst, err := engine.Run(context.Background(), reloaded, json.RawMessage(`{"orderId":"ORD-88","status":"shipped","amount":149.99,"items":["A","B"]}`))
 	require.NoError(t, err)
 
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
@@ -232,5 +233,5 @@ func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 	assert.Equal(t, "https://api.acme.io/v1/orders/ORD-88", capturedURL)
 	assert.Equal(t, "Bearer tok-999", capturedAuth)
 	assert.Equal(t, "acme", capturedTenant)
-	assert.JSONEq(t, `{"status":"shipped","orderId":"ORD-88"}`, capturedBody)
+	assert.JSONEq(t, `{"status":"shipped","orderId":"ORD-88","amount":149.99,"approved":true,"items":["A","B"]}`, capturedBody)
 }

@@ -47,7 +47,7 @@ func TestSMTPTaskWorkflowAndStepConfig(t *testing.T) {
 
 	def, err := workflow.NewBuilder("notify-email", "Email Notification").
 		Config(smtptask.ConfigHost, "smtp.example.com").
-		Config(smtptask.ConfigPort, 587).
+		Config(smtptask.ConfigPort, "587").
 		Config(smtptask.ConfigUsername, "mailer").
 		Config(smtptask.ConfigPassword, "secret").
 		Config(smtptask.ConfigFrom, "noreply@example.com").
@@ -160,7 +160,7 @@ func TestSMTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 		AddTask("prep", "prepare").
 		AddTask("send-mail", smtptask.TaskName,
 			workflow.WithSmtpConfig(model.SmtpTaskConfig{
-				Host:               "{{cfg.mailHost}}",
+				Host:               "{{config.mailHost}}",
 				Port:               587,
 				User:               "mailer",
 				Password:           "{{ctx.smtpPass}}",

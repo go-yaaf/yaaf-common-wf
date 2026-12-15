@@ -22,11 +22,11 @@ tasks.MustRegisterAll(reg) // registers "template.render"
 
 ## Template Data Model
 
-Templates receive a `TemplateData` struct with three fields:
+Templates receive a `TemplateData` struct with three fields, and also support `{{ctx.XXX}}` / `{{config.XXX}}` / `{{step.XXX}}` placeholders:
 
 * `.Input` — parsed JSON input from the previous step (e.g. `{{.Input.orderId}}`)
-* `.Context` — snapshot of the workflow's runtime `GlobalContext` (e.g. `{{.Context.traceId}}`)
-* `.Config` — merged workflow + step `Config` variables (e.g. `{{.Config.companyName}}`)
+* `.Context` — snapshot of the shared mutable workflow `Context` (`ctx.XXX`, e.g. `{{.Context.traceId}}` or `{{ctx.traceId}}`)
+* `.Config` — merged read-only workflow `Config` parameters (`[]Tuple[string, string]`, `config.XXX`) and step `Config` variables (e.g. `{{.Config.companyName}}` or `{{config.companyName}}`)
 
 ## Output JSON
 

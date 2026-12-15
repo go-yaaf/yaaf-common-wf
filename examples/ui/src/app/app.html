@@ -1,4 +1,6 @@
 <div class="builder-shell">
+  <p-toast position="top-center" />
+
   <!-- Full-bleed Foblex Canvas Layer -->
   <main class="canvas-stage">
     <f-flow
@@ -184,6 +186,8 @@
                 [class.cat-smtp]="taskCategoryClass(node.step.task) === 'cat-smtp'"
                 [class.cat-map]="taskCategoryClass(node.step.task) === 'cat-map'"
                 [class.cat-template]="taskCategoryClass(node.step.task) === 'cat-template'"
+                [class.cat-slack]="taskCategoryClass(node.step.task) === 'cat-slack'"
+                [class.cat-teams]="taskCategoryClass(node.step.task) === 'cat-teams'"
                 [class.cat-notify]="taskCategoryClass(node.step.task) === 'cat-notify'"
                 [class.cat-custom]="taskCategoryClass(node.step.task) === 'cat-custom'"
                 [class.status-completed]="stepStatusMap()[node.step.id] === WORKFLOW_STATUS.COMPLETED"
@@ -200,13 +204,29 @@
                 ></div>
 
                 <div class="ai-node-head">
-                  <div class="ai-node-icon">{{ stepIcon(node.step) }}</div>
+                  <div class="ai-node-icon">
+                    @if (node.step.task === 'notify.slack') {
+                      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+                        <path fill="#E01E5A" d="M3.362 10.11c0 .926-.756 1.681-1.681 1.681S0 11.036 0 10.111.756 8.43 1.68 8.43h1.682zm.846 0c0-.924.756-1.68 1.681-1.68s1.681.756 1.681 1.68v4.21c0 .924-.756 1.68-1.68 1.68a1.685 1.685 0 0 1-1.682-1.68z"/>
+                        <path fill="#36C5F0" d="M5.89 3.362c-.926 0-1.682-.756-1.682-1.681S4.964 0 5.89 0s1.68.756 1.68 1.68v1.682zm0 .846c.924 0 1.68.756 1.68 1.681S6.814 7.57 5.89 7.57H1.68C.757 7.57 0 6.814 0 5.89c0-.926.756-1.682 1.68-1.682z"/>
+                        <path fill="#2EB67D" d="M12.639 5.89c0-.926.755-1.682 1.68-1.682S16 4.964 16 5.889s-.756 1.681-1.68 1.681h-1.681zm-.848 0c0 .924-.755 1.68-1.68 1.68A1.685 1.685 0 0 1 8.43 5.89V1.68C8.43.757 9.186 0 10.11 0c.926 0 1.681.756 1.681 1.68z"/>
+                        <path fill="#ECB22E" d="M10.11 12.638c.926 0 1.682.756 1.682 1.681S11.036 16 10.11 16s-1.681-.756-1.681-1.68v-1.682h1.68zm0-.847c-.924 0-1.68-.755-1.68-1.68s.756-1.681 1.68-1.681h4.21c.924 0 1.68.756 1.68 1.68 0 .926-.756 1.681-1.68 1.681z"/>
+                      </svg>
+                    } @else if (node.step.task === 'notify.teams') {
+                      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+                        <path fill="#7B83EB" d="M9.186 4.797a2.42 2.42 0 1 0-2.86-2.448h1.178c.929 0 1.682.753 1.682 1.682zm-4.295 7.738h2.613c.929 0 1.682-.753 1.682-1.682V5.58h2.783a.7.7 0 0 1 .682.716v4.294a4.197 4.197 0 0 1-4.093 4.293c-1.618-.04-3-.99-3.667-2.35Zm10.737-9.372a1.674 1.674 0 1 1-3.349 0 1.674 1.674 0 0 1 3.349 0m-2.238 9.488-.12-.002a5.2 5.2 0 0 0 .381-2.07V6.306a1.7 1.7 0 0 0-.15-.725h1.792c.39 0 .707.317.707.707v3.765a2.6 2.6 0 0 1-2.598 2.598z"/>
+                        <path fill="#5059C9" d="M.682 3.349h6.822c.377 0 .682.305.682.682v6.822a.68.68 0 0 1-.682.682H.682A.68.68 0 0 1 0 10.853V4.03c0-.377.305-.682.682-.682Zm5.206 2.596v-.72h-3.59v.72h1.357V9.66h.87V5.945z"/>
+                      </svg>
+                    } @else {
+                      {{ stepIcon(node.step) }}
+                    }
+                  </div>
                   <div class="ai-node-meta">
                     <div class="ai-node-title">{{ node.step.name || node.step.id }}</div>
                     <div class="ai-node-kind">{{ node.step.id }}</div>
                   </div>
                   @if (node.step.type === STEP_TYPE.TASK) {
-                    <span class="cc-kind-pill">{{ taskDisplayLabel(node.step.task) }}</span>
+                    <p-tag [value]="taskDisplayLabel(node.step.task)" severity="secondary" class="cc-kind-tag" />
                   }
                 </div>
 
@@ -219,7 +239,7 @@
                 ) {
                   <div class="ai-node-chips">
                     @if (node.step.httpConfig?.verb; as verb) {
-                      <span class="chip chip-verb">{{ verb }}</span>
+                      <p-tag [value]="verb" severity="info" />
                     }
                     @if (stepConfigCount(node.step) > 0) {
                       <span class="chip">{{ stepConfigCount(node.step) }} cfg</span>
@@ -252,66 +272,104 @@
     </f-flow>
   </main>
 
-  <!-- Floating Top Bar -->
+  <!-- Floating Top Bar (PrimeNG) -->
   <header class="floating-topbar">
     <div class="bar-group">
       <div class="brand-mark">Y</div>
       <span class="brand-name">YAAF Flow</span>
-      <span class="bar-divider"></span>
-      <select
-        class="wf-select"
+      <p-divider layout="vertical" />
+      <p-select
+        [options]="workflowSelectOptions()"
+        optionLabel="label"
+        optionValue="id"
         [ngModel]="workflow().id"
         (ngModelChange)="onSelectWorkflow($event)"
-      >
-        @if (isNewWorkflow()) {
-          <option [value]="workflow().id">{{ workflow().name }} (draft)</option>
-        }
-        @for (wf of workflows(); track wf.id) {
-          <option [value]="wf.id">{{ wf.name }}</option>
-        }
-      </select>
-      <button class="icon-btn" (click)="newWorkflow()" title="New workflow">+ New</button>
+        size="small"
+        appendTo="body"
+        [style]="{ minWidth: '220px' }"
+      />
+      <p-button
+        label="New"
+        icon="pi pi-angle-down"
+        iconPos="right"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="newMenu.toggle($event)"
+      />
+      <p-menu #newMenu [model]="newMenuItems" [popup]="true" appendTo="body" />
     </div>
 
     <div class="bar-group">
-      <button class="icon-btn" (click)="autoLayout()" title="Arrange workflow top-to-bottom">Auto Layout</button>
-      <button class="icon-btn" (click)="fitToScreen()" title="Fit workflow to screen">Fit</button>
-      <button class="icon-btn" (click)="validate()">Validate</button>
-      <button class="icon-btn" (click)="exportJSON()">Export</button>
-      <button class="icon-btn btn-primary" (click)="save()">Save</button>
-      <button class="icon-btn btn-run" (click)="toggleRunDrawer()">▶ Run</button>
+      <p-button
+        label="Auto Layout"
+        icon="pi pi-sitemap"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        pTooltip="Arrange workflow top-to-bottom"
+        tooltipPosition="bottom"
+        (onClick)="autoLayout()"
+      />
+      <p-button
+        label="Fit"
+        icon="pi pi-expand"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        pTooltip="Fit workflow to screen"
+        tooltipPosition="bottom"
+        (onClick)="fitToScreen()"
+      />
+      <p-button
+        label="Validate"
+        icon="pi pi-check-circle"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="validate()"
+      />
+      <p-button
+        label="Export"
+        icon="pi pi-download"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="exportJSON()"
+      />
+      <p-button
+        label="Save"
+        icon="pi pi-save"
+        severity="primary"
+        size="small"
+        (onClick)="save()"
+      />
+      <p-button
+        label="Run"
+        icon="pi pi-play"
+        severity="success"
+        size="small"
+        (onClick)="toggleRunDrawer()"
+      />
     </div>
   </header>
 
-  @if (toast(); as t) {
-    <div class="floating-toast" [class]="'floating-toast toast-' + t.kind">
-      <span>{{ t.message }}</span>
-      <button class="toast-close" (click)="toast.set(null)">×</button>
-    </div>
-  }
-
-  <!-- Minimizable Floating Component Dock (Call-Center style) -->
+  <!-- Minimizable Floating Component Dock (Call-Center style + PrimeNG tooltips) -->
   <aside class="floating-panel panel-left" [class.minimized]="!paletteExpanded()">
     <div class="dock-header">
       @if (paletteExpanded()) {
         <span class="panel-title-inline">Components</span>
       }
-      <button
-        type="button"
-        class="dock-toggle-btn"
-        (click)="togglePalette()"
-        [title]="paletteExpanded() ? 'Minimize components' : 'Expand components'"
-      >
-        @if (paletteExpanded()) {
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6"></polyline>
-          </svg>
-        } @else {
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="9 18 15 12 9 6"></polyline>
-          </svg>
-        }
-      </button>
+      <p-button
+        [icon]="paletteExpanded() ? 'pi pi-angle-left' : 'pi pi-angle-right'"
+        [text]="true"
+        [rounded]="true"
+        severity="secondary"
+        size="small"
+        [pTooltip]="paletteExpanded() ? 'Minimize components' : 'Expand components'"
+        tooltipPosition="right"
+        (onClick)="togglePalette()"
+      />
     </div>
 
     <div class="palette-scroll">
@@ -327,7 +385,9 @@
               [class.node-final]="item.type === STEP_TYPE.FINAL"
               fExternalItem
               [fData]="item"
-              [attr.data-tooltip]="item.label"
+              [pTooltip]="item.label"
+              tooltipPosition="right"
+              [tooltipDisabled]="paletteExpanded()"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
@@ -373,7 +433,9 @@
               [class.node-join]="item.type === STEP_TYPE.JOIN"
               fExternalItem
               [fData]="item"
-              [attr.data-tooltip]="item.label"
+              [pTooltip]="item.label"
+              tooltipPosition="right"
+              [tooltipDisabled]="paletteExpanded()"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
@@ -408,11 +470,15 @@
               [class.cat-smtp]="taskCategoryClass(item.task) === 'cat-smtp'"
               [class.cat-map]="taskCategoryClass(item.task) === 'cat-map'"
               [class.cat-template]="taskCategoryClass(item.task) === 'cat-template'"
+              [class.cat-slack]="taskCategoryClass(item.task) === 'cat-slack'"
+              [class.cat-teams]="taskCategoryClass(item.task) === 'cat-teams'"
               [class.cat-notify]="taskCategoryClass(item.task) === 'cat-notify'"
               [class.cat-custom]="taskCategoryClass(item.task) === 'cat-custom'"
               fExternalItem
               [fData]="item"
-              [attr.data-tooltip]="item.label"
+              [pTooltip]="item.label"
+              tooltipPosition="right"
+              [tooltipDisabled]="paletteExpanded()"
               (click)="onPaletteClick(item)"
             >
               <span class="palette-icon">
@@ -441,6 +507,18 @@
                     <polyline points="16 18 22 12 16 6"></polyline>
                     <polyline points="8 6 2 12 8 18"></polyline>
                   </svg>
+                } @else if (item.task === 'notify.slack') {
+                  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                    <path fill="#E01E5A" d="M3.362 10.11c0 .926-.756 1.681-1.681 1.681S0 11.036 0 10.111.756 8.43 1.68 8.43h1.682zm.846 0c0-.924.756-1.68 1.681-1.68s1.681.756 1.681 1.68v4.21c0 .924-.756 1.68-1.68 1.68a1.685 1.685 0 0 1-1.682-1.68z"/>
+                    <path fill="#36C5F0" d="M5.89 3.362c-.926 0-1.682-.756-1.682-1.681S4.964 0 5.89 0s1.68.756 1.68 1.68v1.682zm0 .846c.924 0 1.68.756 1.68 1.681S6.814 7.57 5.89 7.57H1.68C.757 7.57 0 6.814 0 5.89c0-.926.756-1.682 1.68-1.682z"/>
+                    <path fill="#2EB67D" d="M12.639 5.89c0-.926.755-1.682 1.68-1.682S16 4.964 16 5.889s-.756 1.681-1.68 1.681h-1.681zm-.848 0c0 .924-.755 1.68-1.68 1.68A1.685 1.685 0 0 1 8.43 5.89V1.68C8.43.757 9.186 0 10.11 0c.926 0 1.681.756 1.681 1.68z"/>
+                    <path fill="#ECB22E" d="M10.11 12.638c.926 0 1.682.756 1.682 1.681S11.036 16 10.11 16s-1.681-.756-1.681-1.68v-1.682h1.68zm0-.847c-.924 0-1.68-.755-1.68-1.68s.756-1.681 1.68-1.681h4.21c.924 0 1.68.756 1.68 1.68 0 .926-.756 1.681-1.68 1.681z"/>
+                  </svg>
+                } @else if (item.task === 'notify.teams') {
+                  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+                    <path fill="#7B83EB" d="M9.186 4.797a2.42 2.42 0 1 0-2.86-2.448h1.178c.929 0 1.682.753 1.682 1.682zm-4.295 7.738h2.613c.929 0 1.682-.753 1.682-1.682V5.58h2.783a.7.7 0 0 1 .682.716v4.294a4.197 4.197 0 0 1-4.093 4.293c-1.618-.04-3-.99-3.667-2.35Zm10.737-9.372a1.674 1.674 0 1 1-3.349 0 1.674 1.674 0 0 1 3.349 0m-2.238 9.488-.12-.002a5.2 5.2 0 0 0 .381-2.07V6.306a1.7 1.7 0 0 0-.15-.725h1.792c.39 0 .707.317.707.707v3.765a2.6 2.6 0 0 1-2.598 2.598z"/>
+                    <path fill="#5059C9" d="M.682 3.349h6.822c.377 0 .682.305.682.682v6.822a.68.68 0 0 1-.682.682H.682A.68.68 0 0 1 0 10.853V4.03c0-.377.305-.682.682-.682Zm5.206 2.596v-.72h-3.59v.72h1.357V9.66h.87V5.945z"/>
+                  </svg>
                 } @else if (item.task?.startsWith('notify.')) {
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
@@ -460,219 +538,350 @@
 
   <!-- Floating Bottom-Center Canvas Controls -->
   <div class="floating-controls" [class.controls-raised]="runDrawerOpen()">
-    <button class="ctrl-btn" (click)="autoLayout()" title="Auto-layout DAG">Auto Layout</button>
-    <span class="ctrl-sep"></span>
-    <button class="ctrl-btn" (click)="fitToScreen()" title="Fit to screen">Fit</button>
-    <span class="ctrl-sep"></span>
-    <button class="ctrl-btn" (click)="resetZoom()" title="Reset zoom to 100%">100%</button>
+    <p-button
+      label="Auto Layout"
+      icon="pi pi-sitemap"
+      [text]="true"
+      severity="secondary"
+      size="small"
+      pTooltip="Auto-layout DAG"
+      tooltipPosition="top"
+      (onClick)="autoLayout()"
+    />
+    <p-divider layout="vertical" />
+    <p-button
+      label="Fit"
+      icon="pi pi-expand"
+      [text]="true"
+      severity="secondary"
+      size="small"
+      pTooltip="Fit to screen"
+      tooltipPosition="top"
+      (onClick)="fitToScreen()"
+    />
+    <p-divider layout="vertical" />
+    <p-button
+      label="100%"
+      icon="pi pi-search"
+      [text]="true"
+      severity="secondary"
+      size="small"
+      pTooltip="Reset zoom to 100%"
+      tooltipPosition="top"
+      (onClick)="resetZoom()"
+    />
   </div>
 
-  <!-- Floating Right Inspector Panel -->
+  <!-- Floating Right Inspector Panel (PrimeNG 21 Controls) -->
   <aside class="floating-panel panel-right">
     @if (selectedStep(); as step) {
       <div class="panel-header">
         <div class="panel-header-title">
-          <span class="mini-icon" [class]="'mini-icon ' + nodeTypeClass(step.type)">{{ stepIcon(step) }}</span>
+          <span
+            class="mini-icon"
+            [class.node-initial]="step.type === STEP_TYPE.INITIAL"
+            [class.node-final]="step.type === STEP_TYPE.FINAL"
+            [class.node-fork]="step.type === STEP_TYPE.FORK"
+            [class.node-join]="step.type === STEP_TYPE.JOIN"
+            [class.node-task]="step.type === STEP_TYPE.TASK"
+            [class.cat-slack]="step.task === 'notify.slack'"
+            [class.cat-teams]="step.task === 'notify.teams'"
+          >
+            @if (step.task === 'notify.slack') {
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path fill="#E01E5A" d="M3.362 10.11c0 .926-.756 1.681-1.681 1.681S0 11.036 0 10.111.756 8.43 1.68 8.43h1.682zm.846 0c0-.924.756-1.68 1.681-1.68s1.681.756 1.681 1.68v4.21c0 .924-.756 1.68-1.68 1.68a1.685 1.685 0 0 1-1.682-1.68z"/>
+                <path fill="#36C5F0" d="M5.89 3.362c-.926 0-1.682-.756-1.682-1.681S4.964 0 5.89 0s1.68.756 1.68 1.68v1.682zm0 .846c.924 0 1.68.756 1.68 1.681S6.814 7.57 5.89 7.57H1.68C.757 7.57 0 6.814 0 5.89c0-.926.756-1.682 1.68-1.682z"/>
+                <path fill="#2EB67D" d="M12.639 5.89c0-.926.755-1.682 1.68-1.682S16 4.964 16 5.889s-.756 1.681-1.68 1.681h-1.681zm-.848 0c0 .924-.755 1.68-1.68 1.68A1.685 1.685 0 0 1 8.43 5.89V1.68C8.43.757 9.186 0 10.11 0c.926 0 1.681.756 1.681 1.68z"/>
+                <path fill="#ECB22E" d="M10.11 12.638c.926 0 1.682.756 1.682 1.681S11.036 16 10.11 16s-1.681-.756-1.681-1.68v-1.682h1.68zm0-.847c-.924 0-1.68-.755-1.68-1.68s.756-1.681 1.68-1.681h4.21c.924 0 1.68.756 1.68 1.68 0 .926-.756 1.681-1.68 1.681z"/>
+              </svg>
+            } @else if (step.task === 'notify.teams') {
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path fill="#7B83EB" d="M9.186 4.797a2.42 2.42 0 1 0-2.86-2.448h1.178c.929 0 1.682.753 1.682 1.682zm-4.295 7.738h2.613c.929 0 1.682-.753 1.682-1.682V5.58h2.783a.7.7 0 0 1 .682.716v4.294a4.197 4.197 0 0 1-4.093 4.293c-1.618-.04-3-.99-3.667-2.35Zm10.737-9.372a1.674 1.674 0 1 1-3.349 0 1.674 1.674 0 0 1 3.349 0m-2.238 9.488-.12-.002a5.2 5.2 0 0 0 .381-2.07V6.306a1.7 1.7 0 0 0-.15-.725h1.792c.39 0 .707.317.707.707v3.765a2.6 2.6 0 0 1-2.598 2.598z"/>
+                <path fill="#5059C9" d="M.682 3.349h6.822c.377 0 .682.305.682.682v6.822a.68.68 0 0 1-.682.682H.682A.68.68 0 0 1 0 10.853V4.03c0-.377.305-.682.682-.682Zm5.206 2.596v-.72h-3.59v.72h1.357V9.66h.87V5.945z"/>
+              </svg>
+            } @else {
+              {{ stepIcon(step) }}
+            }
+          </span>
           <span>{{ step.id }}</span>
         </div>
         @if (step.type !== STEP_TYPE.INITIAL) {
-          <button class="icon-btn btn-danger-ghost" (click)="deleteSelectedStep()">Delete</button>
+          <p-button
+            label="Delete"
+            icon="pi pi-trash"
+            severity="danger"
+            [outlined]="true"
+            size="small"
+            (onClick)="deleteSelectedStep()"
+          />
         }
       </div>
 
       <div class="inspector-scroll">
-        <label class="field">
-          <span>Display Name</span>
+        <div class="field">
+          <span class="field-label">Display Name</span>
           <input
             type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
             [ngModel]="step.name ?? ''"
             (ngModelChange)="updateSelectedStep({ name: $event })"
           />
-        </label>
+        </div>
 
         @if (step.type === STEP_TYPE.INITIAL) {
           <!-- Dedicated Initial Step Trigger Configuration Window -->
-          <div class="trigger-config-card">
+          <div class="task-config-card">
             <div class="group-label">Trigger Configuration</div>
 
-            <label class="field">
-              <span>Trigger Type</span>
-              <select
+            <div class="field">
+              <span class="field-label">Trigger Type</span>
+              <p-select
+                [options]="triggerOptions"
+                optionLabel="label"
+                optionValue="value"
+                size="small"
+                [fluid]="true"
+                appendTo="body"
                 [ngModel]="step.trigger ?? TRIGGER_TYPE.MANUAL"
-                (ngModelChange)="updateTriggerType(+$event)"
-              >
-                <option [value]="TRIGGER_TYPE.MANUAL">Start (Manual)</option>
-                <option [value]="TRIGGER_TYPE.ENTITY_CHANGE">On Change (Entity)</option>
-                <option [value]="TRIGGER_TYPE.TIME">Time (Schedule)</option>
-              </select>
-            </label>
+                (ngModelChange)="updateTriggerType($event)"
+              />
+            </div>
 
             @if ((step.trigger ?? TRIGGER_TYPE.MANUAL) === TRIGGER_TYPE.MANUAL) {
-              <label class="field">
-                <span>Trigger Instructions</span>
+              <div class="field">
+                <span class="field-label">Trigger Instructions</span>
                 <textarea
+                  pTextarea
+                  pSize="small"
+                  [fluid]="true"
                   rows="2"
                   placeholder="Optional notes for operators triggering this workflow"
                   [ngModel]="getStepCfgString(step, 'description')"
                   (ngModelChange)="updateStepConfigField('description', $event)"
                 ></textarea>
-              </label>
-              <label class="field">
-                <span>Allowed Roles (comma-separated)</span>
+              </div>
+              <div class="field">
+                <span class="field-label">Allowed Roles (comma-separated)</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="e.g. admin, operator"
                   [ngModel]="getStepCfgString(step, 'allowedRoles')"
                   (ngModelChange)="updateStepConfigField('allowedRoles', $event)"
                 />
-              </label>
-              <label class="field">
-                <span>Default Input Payload (JSON)</span>
+              </div>
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">Default Input Payload (JSON)</span>
+                  <p-button
+                    icon="pi pi-cog"
+                    [text]="true"
+                    [rounded]="true"
+                    size="small"
+                    severity="secondary"
+                    pTooltip="Open JSON Editor"
+                    tooltipPosition="left"
+                    (onClick)="openSampleInputEditor(step)"
+                  />
+                </div>
                 <textarea
+                  pTextarea
+                  pSize="small"
+                  [fluid]="true"
                   rows="3"
+                  class="mono-area"
                   [ngModel]="getStepCfgString(step, 'sampleInput', '{}')"
                   (ngModelChange)="updateStepConfigField('sampleInput', $event)"
                 ></textarea>
-              </label>
+              </div>
             } @else if (step.trigger === TRIGGER_TYPE.ENTITY_CHANGE) {
-              <label class="field">
-                <span>Entity Name</span>
+              <div class="field">
+                <span class="field-label">Entity Name</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="e.g. Order, Invoice, User"
                   [ngModel]="getStepCfgString(step, 'entityName')"
                   (ngModelChange)="updateStepConfigField('entityName', $event)"
                 />
-              </label>
+              </div>
               <div class="field">
-                <span>Trigger On Events</span>
+                <span class="field-label">Trigger On Events</span>
                 <div class="event-checks">
-                  <label class="field-check-inline">
-                    <input
-                      type="checkbox"
+                  <div class="p-check-row">
+                    <p-checkbox
+                      [binary]="true"
+                      inputId="evt-create"
+                      size="small"
                       [ngModel]="hasEntityEvent(step, 'create')"
                       (ngModelChange)="toggleEntityEvent(step, 'create', $event)"
                     />
-                    <span>Create</span>
-                  </label>
-                  <label class="field-check-inline">
-                    <input
-                      type="checkbox"
+                    <label for="evt-create">Create</label>
+                  </div>
+                  <div class="p-check-row">
+                    <p-checkbox
+                      [binary]="true"
+                      inputId="evt-update"
+                      size="small"
                       [ngModel]="hasEntityEvent(step, 'update')"
                       (ngModelChange)="toggleEntityEvent(step, 'update', $event)"
                     />
-                    <span>Update</span>
-                  </label>
-                  <label class="field-check-inline">
-                    <input
-                      type="checkbox"
+                    <label for="evt-update">Update</label>
+                  </div>
+                  <div class="p-check-row">
+                    <p-checkbox
+                      [binary]="true"
+                      inputId="evt-delete"
+                      size="small"
                       [ngModel]="hasEntityEvent(step, 'delete')"
                       (ngModelChange)="toggleEntityEvent(step, 'delete', $event)"
                     />
-                    <span>Delete</span>
-                  </label>
+                    <label for="evt-delete">Delete</label>
+                  </div>
                 </div>
               </div>
-              <label class="field">
-                <span>Filter Expression</span>
+              <div class="field">
+                <span class="field-label">Filter Expression</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="e.g. status == 'paid'"
                   [ngModel]="getStepCfgString(step, 'filter')"
                   (ngModelChange)="updateStepConfigField('filter', $event)"
                 />
-              </label>
+              </div>
             } @else if (step.trigger === TRIGGER_TYPE.TIME) {
-              <label class="field">
-                <span>Schedule Mode</span>
-                <select
+              <div class="field">
+                <span class="field-label">Schedule Mode</span>
+                <p-selectbutton
+                  [options]="scheduleModeOptions"
+                  optionLabel="label"
+                  optionValue="value"
+                  size="small"
+                  [allowEmpty]="false"
                   [ngModel]="getStepCfgString(step, 'scheduleMode', 'cron')"
                   (ngModelChange)="updateStepConfigField('scheduleMode', $event)"
-                >
-                  <option value="cron">Cron Expression</option>
-                  <option value="interval">Fixed Interval</option>
-                </select>
-              </label>
+                />
+              </div>
               @if (getStepCfgString(step, 'scheduleMode', 'cron') === 'cron') {
-                <label class="field">
-                  <span>Cron Expression</span>
+                <div class="field">
+                  <span class="field-label">Cron Expression</span>
                   <input
                     type="text"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
                     placeholder="0 9 * * 1-5"
                     [ngModel]="getStepCfgString(step, 'cron', '0 9 * * 1-5')"
                     (ngModelChange)="updateStepConfigField('cron', $event)"
                   />
-                </label>
+                </div>
               } @else {
-                <label class="field">
-                  <span>Interval (seconds)</span>
-                  <input
-                    type="number"
+                <div class="field">
+                  <span class="field-label">Interval (seconds)</span>
+                  <p-inputnumber
+                    [min]="1"
+                    [useGrouping]="false"
+                    size="small"
+                    [fluid]="true"
                     [ngModel]="getStepCfgNumber(step, 'intervalSec', 3600)"
-                    (ngModelChange)="updateStepConfigField('intervalSec', +$event || 60)"
+                    (ngModelChange)="updateStepConfigField('intervalSec', $event ?? 60)"
                   />
-                </label>
+                </div>
               }
-              <label class="field">
-                <span>Timezone</span>
+              <div class="field">
+                <span class="field-label">Timezone</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="UTC"
                   [ngModel]="getStepCfgString(step, 'timezone', 'UTC')"
                   (ngModelChange)="updateStepConfigField('timezone', $event)"
                 />
-              </label>
-              <label class="field-check">
-                <input
-                  type="checkbox"
+              </div>
+              <div class="p-check-row field">
+                <p-checkbox
+                  [binary]="true"
+                  inputId="sched-enabled"
+                  size="small"
                   [ngModel]="getStepCfgBool(step, 'enabled', true)"
                   (ngModelChange)="updateStepConfigField('enabled', $event)"
                 />
-                <span>Schedule Enabled</span>
-              </label>
+                <label for="sched-enabled">Schedule Enabled</label>
+              </div>
             }
           </div>
         } @else if (step.type === STEP_TYPE.FINAL) {
-          <div class="final-note">
+          <p-message severity="success" icon="pi pi-check-circle">
             Final step marks a terminal completion point of the workflow. A workflow may have one or more final steps.
-          </div>
+          </p-message>
         } @else if (step.type === STEP_TYPE.FORK) {
           <div class="task-config-card">
             <div class="group-label">Fork Configuration</div>
-            <label class="field-check">
-              <input
-                type="checkbox"
+            <div class="p-check-row">
+              <p-checkbox
+                [binary]="true"
+                inputId="fork-failfast"
+                size="small"
                 [ngModel]="!!step.failFast"
                 (ngModelChange)="updateSelectedStep({ failFast: $event })"
               />
-              <span>Fail Fast (cancel sibling branches on error)</span>
-            </label>
+              <label for="fork-failfast">Fail Fast (cancel sibling branches on error)</label>
+            </div>
             <div class="placeholder-hint">
               Executes all outgoing connectors concurrently in parallel branches and synchronizes at the matching Join step.
             </div>
           </div>
 
-          <label class="field">
-            <span>Set Global Context (JSON)</span>
+          <div class="field">
+            <div class="field-label-row">
+              <span class="field-label">Set Global Context (JSON)</span>
+              <p-button
+                icon="pi pi-cog"
+                [text]="true"
+                [rounded]="true"
+                size="small"
+                severity="secondary"
+                pTooltip="Open JSON Editor"
+                tooltipPosition="left"
+                (onClick)="openSetContextEditor(step)"
+              />
+            </div>
             <textarea
+              pTextarea
+              pSize="small"
+              [fluid]="true"
               rows="3"
+              class="mono-area"
               [ngModel]="stepSetContextText()"
               (ngModelChange)="applyStepSetContext($event)"
             ></textarea>
-          </label>
+          </div>
         } @else if (step.type === STEP_TYPE.JOIN) {
           <div class="task-config-card">
             <div class="group-label">Join Configuration</div>
-            <label class="field">
-              <span>Continue Condition</span>
-              <select
+            <div class="field">
+              <span class="field-label">Continue Condition</span>
+              <p-selectbutton
+                [options]="joinModeOptions"
+                optionLabel="label"
+                optionValue="value"
+                size="small"
+                [allowEmpty]="false"
                 [ngModel]="step.joinMode ?? 'ALL'"
                 (ngModelChange)="updateSelectedStep({ joinMode: $event })"
-              >
-                <option value="ALL">ALL — Wait for all input branches</option>
-                <option value="ANY">ANY — At least one input branch</option>
-              </select>
-            </label>
+              />
+            </div>
             <div class="placeholder-hint">
               @if ((step.joinMode ?? 'ALL') === 'ANY') {
                 Continues as soon as the first incoming branch completes; slower sibling branches are canceled.
@@ -682,27 +891,45 @@
             </div>
           </div>
 
-          <label class="field">
-            <span>Set Global Context (JSON)</span>
+          <div class="field">
+            <div class="field-label-row">
+              <span class="field-label">Set Global Context (JSON)</span>
+              <p-button
+                icon="pi pi-cog"
+                [text]="true"
+                [rounded]="true"
+                size="small"
+                severity="secondary"
+                pTooltip="Open JSON Editor"
+                tooltipPosition="left"
+                (onClick)="openSetContextEditor(step)"
+              />
+            </div>
             <textarea
+              pTextarea
+              pSize="small"
+              [fluid]="true"
               rows="3"
+              class="mono-area"
               [ngModel]="stepSetContextText()"
               (ngModelChange)="applyStepSetContext($event)"
             ></textarea>
-          </label>
+          </div>
         } @else {
           @if (step.type === STEP_TYPE.TASK) {
-            <label class="field">
-              <span>Task Handler</span>
-              <select
+            <div class="field">
+              <span class="field-label">Task Handler</span>
+              <p-select
+                [options]="taskSelectOptions()"
+                optionLabel="label"
+                optionValue="value"
+                size="small"
+                [fluid]="true"
+                appendTo="body"
                 [ngModel]="step.task ?? ''"
                 (ngModelChange)="onStepTaskChange($event)"
-              >
-                @for (t of availableTasks(); track t) {
-                  <option [value]="t">{{ taskDisplayLabel(t) }}</option>
-                }
-              </select>
-            </label>
+              />
+            </div>
           }
 
           @if (step.type === STEP_TYPE.TASK && step.task === 'http.request') {
@@ -710,32 +937,42 @@
             <div class="task-config-card">
               <div class="group-label">HTTP Configuration</div>
 
-              <label class="field">
-                <span>HTTP Verb</span>
-                <select
+              <div class="field">
+                <span class="field-label">HTTP Verb</span>
+                <p-selectbutton
+                  [options]="httpVerbOptions"
+                  optionLabel="label"
+                  optionValue="value"
+                  size="small"
+                  [allowEmpty]="false"
                   [ngModel]="step.httpConfig?.verb ?? 'GET'"
                   (ngModelChange)="updateHttpConfig({ verb: $event })"
-                >
-                  @for (v of httpVerbs; track v) {
-                    <option [value]="v">{{ v }}</option>
-                  }
-                </select>
-              </label>
+                />
+              </div>
 
-              <label class="field">
-                <span>Endpoint URL</span>
+              <div class="field">
+                <span class="field-label">Endpoint URL</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   [placeholder]="'https://api.example.com/v1/orders/{{orderId}}'"
                   [ngModel]="step.httpConfig?.endpoint ?? ''"
                   (ngModelChange)="updateHttpConfig({ endpoint: $event })"
                 />
-              </label>
+              </div>
 
               <div class="field">
                 <div class="field-label-row">
-                  <span>HTTP Headers</span>
-                  <button type="button" class="mini-add-btn" (click)="addHttpHeader()">+ Add</button>
+                  <span class="field-label">HTTP Headers</span>
+                  <p-button
+                    label="Add"
+                    icon="pi pi-plus"
+                    [text]="true"
+                    size="small"
+                    (onClick)="addHttpHeader()"
+                  />
                 </div>
                 @if (httpHeaderRows().length === 0) {
                   <div class="empty-hint">No headers configured.</div>
@@ -744,47 +981,74 @@
                   <div class="kv-row">
                     <input
                       type="text"
+                      pInputText
+                      pSize="small"
+                      [fluid]="true"
                       placeholder="Header"
                       [ngModel]="row.key"
                       (ngModelChange)="updateHttpHeader($index, 'key', $event)"
                     />
                     <input
                       type="text"
+                      pInputText
+                      pSize="small"
+                      [fluid]="true"
                       [placeholder]="'Value / {{ctx.token}}'"
                       [ngModel]="row.value"
                       (ngModelChange)="updateHttpHeader($index, 'value', $event)"
                     />
-                    <button
-                      type="button"
-                      class="kv-del-btn"
-                      title="Remove header"
-                      (click)="removeHttpHeader($index)"
-                    >×</button>
+                    <p-button
+                      icon="pi pi-times"
+                      severity="danger"
+                      [text]="true"
+                      [rounded]="true"
+                      size="small"
+                      pTooltip="Remove header"
+                      (onClick)="removeHttpHeader($index)"
+                    />
                   </div>
                 }
               </div>
 
-              <label class="field">
-                <span>Body</span>
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">Body</span>
+                  <p-button
+                    icon="pi pi-cog"
+                    [text]="true"
+                    [rounded]="true"
+                    size="small"
+                    severity="secondary"
+                    pTooltip="Open JSON Editor"
+                    tooltipPosition="left"
+                    (onClick)="openHttpBodyEditor(step)"
+                  />
+                </div>
                 <textarea
+                  pTextarea
+                  pSize="small"
+                  [fluid]="true"
                   rows="4"
+                  class="mono-area"
                   [placeholder]="'{&quot;orderId&quot;:&quot;{{ctx.orderId}}&quot;}'"
                   [ngModel]="step.httpConfig?.body ?? ''"
                   (ngModelChange)="updateHttpConfig({ body: $event })"
                 ></textarea>
-              </label>
+              </div>
 
-              <label class="field-check">
-                <input
-                  type="checkbox"
+              <div class="p-check-row field">
+                <p-checkbox
+                  [binary]="true"
+                  inputId="http-fail-status"
+                  size="small"
                   [ngModel]="!!step.httpConfig?.failOnErrorStatus"
                   (ngModelChange)="updateHttpConfig({ failOnErrorStatus: $event })"
                 />
-                <span>Fail step on HTTP status &ge; 400</span>
-              </label>
+                <label for="http-fail-status">Fail step on HTTP status &ge; 400</label>
+              </div>
 
               <div class="placeholder-hint">
-                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{cfg.key}}' }}</code>
+                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>
               </div>
             </div>
           }
@@ -794,234 +1058,323 @@
               <div class="group-label">SMTP Configuration</div>
 
               <div class="field-grid">
-                <label class="field">
-                  <span>Host</span>
+                <div class="field">
+                  <span class="field-label">Host</span>
                   <input
                     type="text"
-                    [placeholder]="'smtp.example.com or {{cfg.smtpHost}}'"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    [placeholder]="'smtp.example.com or {{config.smtpHost}}'"
                     [ngModel]="step.smtpConfig?.host ?? ''"
                     (ngModelChange)="updateSmtpConfig({ host: $event })"
                   />
-                </label>
-                <label class="field">
-                  <span>Port</span>
-                  <input
-                    type="number"
+                </div>
+                <div class="field">
+                  <span class="field-label">Port</span>
+                  <p-inputnumber
+                    [min]="1"
+                    [useGrouping]="false"
+                    size="small"
+                    [fluid]="true"
                     placeholder="587"
                     [ngModel]="step.smtpConfig?.port ?? 587"
-                    (ngModelChange)="updateSmtpConfig({ port: +$event || 587 })"
+                    (ngModelChange)="updateSmtpConfig({ port: $event ?? 587 })"
                   />
-                </label>
+                </div>
               </div>
 
               <div class="field-grid">
-                <label class="field">
-                  <span>User</span>
+                <div class="field">
+                  <span class="field-label">User</span>
                   <input
                     type="text"
-                    [placeholder]="'mailer or {{cfg.smtpUser}}'"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    [placeholder]="'mailer or {{config.smtpUser}}'"
                     [ngModel]="step.smtpConfig?.user ?? ''"
                     (ngModelChange)="updateSmtpConfig({ user: $event })"
                   />
-                </label>
-                <label class="field">
-                  <span>Password</span>
-                  <input
-                    type="password"
+                </div>
+                <div class="field">
+                  <span class="field-label">Password</span>
+                  <p-password
+                    [feedback]="false"
+                    [toggleMask]="true"
+                    size="small"
+                    [fluid]="true"
                     [placeholder]="'{{ctx.smtpPass}}'"
                     [ngModel]="step.smtpConfig?.password ?? ''"
                     (ngModelChange)="updateSmtpConfig({ password: $event })"
                   />
-                </label>
+                </div>
               </div>
 
-              <label class="field-check">
-                <input
-                  type="checkbox"
+              <div class="p-check-row field">
+                <p-checkbox
+                  [binary]="true"
+                  inputId="smtp-tls"
+                  size="small"
                   [ngModel]="!!step.smtpConfig?.useTls"
                   (ngModelChange)="updateSmtpConfig({ useTls: $event })"
                 />
-                <span>Use TLS (implicit TLS)</span>
-              </label>
+                <label for="smtp-tls">Use TLS (implicit TLS)</label>
+              </div>
 
-              <label class="field-check">
-                <input
-                  type="checkbox"
+              <div class="p-check-row field">
+                <p-checkbox
+                  [binary]="true"
+                  inputId="smtp-skip-verify"
+                  size="small"
                   [ngModel]="!!step.smtpConfig?.insecureSkipVerify"
                   (ngModelChange)="updateSmtpConfig({ insecureSkipVerify: $event })"
                 />
-                <span>Insecure Skip Verify (dev/test only)</span>
-              </label>
+                <label for="smtp-skip-verify">Insecure Skip Verify (dev/test only)</label>
+              </div>
 
-              <label class="field">
-                <span>From</span>
+              <div class="field">
+                <span class="field-label">From</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   [placeholder]="'noreply@example.com'"
                   [ngModel]="step.smtpConfig?.from ?? ''"
                   (ngModelChange)="updateSmtpConfig({ from: $event })"
                 />
-              </label>
+              </div>
 
-              <label class="field">
-                <span>To (comma-separated)</span>
+              <div class="field">
+                <span class="field-label">To (comma-separated)</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   [placeholder]="'alice@example.com, {{step.email}}'"
                   [ngModel]="smtpToText()"
                   (ngModelChange)="updateSmtpAddresses('to', $event)"
                 />
-              </label>
+              </div>
 
-              <label class="field">
-                <span>Cc (comma-separated)</span>
+              <div class="field">
+                <span class="field-label">Cc (comma-separated)</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="manager@example.com"
                   [ngModel]="smtpCcText()"
                   (ngModelChange)="updateSmtpAddresses('cc', $event)"
                 />
-              </label>
+              </div>
 
-              <label class="field">
-                <span>Bcc (comma-separated)</span>
+              <div class="field">
+                <span class="field-label">Bcc (comma-separated)</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   placeholder="audit@example.com"
                   [ngModel]="smtpBccText()"
                   (ngModelChange)="updateSmtpAddresses('bcc', $event)"
                 />
-              </label>
+              </div>
 
-              <label class="field">
-                <span>Content Type</span>
-                <input
-                  type="text"
-                  list="smtp-content-types"
+              <div class="field">
+                <span class="field-label">Content Type</span>
+                <p-select
+                  [options]="smtpContentTypes"
+                  [editable]="true"
+                  size="small"
+                  [fluid]="true"
+                  appendTo="body"
                   placeholder="text/plain"
                   [ngModel]="step.smtpConfig?.contentType ?? 'text/plain'"
                   (ngModelChange)="updateSmtpConfig({ contentType: $event })"
                 />
-                <datalist id="smtp-content-types">
-                  @for (ct of smtpContentTypes; track ct) {
-                    <option [value]="ct"></option>
-                  }
-                </datalist>
-              </label>
+              </div>
 
-              <label class="field">
-                <span>Subject</span>
+              <div class="field">
+                <span class="field-label">Subject</span>
                 <input
                   type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
                   [placeholder]="'Order {{ctx.orderId}} Confirmed'"
                   [ngModel]="step.smtpConfig?.subject ?? ''"
                   (ngModelChange)="updateSmtpConfig({ subject: $event })"
                 />
-              </label>
+              </div>
 
-              <label class="field">
-                <span>Body</span>
+              <div class="field">
+                <span class="field-label">Body</span>
                 <textarea
+                  pTextarea
+                  pSize="small"
+                  [fluid]="true"
                   rows="4"
+                  class="mono-area"
                   [placeholder]="'Hello {{step.name}}, your order {{ctx.orderId}} is confirmed.'"
                   [ngModel]="step.smtpConfig?.body ?? ''"
                   (ngModelChange)="updateSmtpConfig({ body: $event })"
                 ></textarea>
-              </label>
+              </div>
 
               <div class="placeholder-hint">
-                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{cfg.key}}' }}</code>
+                Placeholders: <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>
               </div>
             </div>
           }
 
           <div class="field-grid">
-            <label class="field">
-              <span>Delay (ms)</span>
-              <input
-                type="number"
+            <div class="field">
+              <span class="field-label">Delay (ms)</span>
+              <p-inputnumber
+                [min]="0"
+                [useGrouping]="false"
+                size="small"
+                [fluid]="true"
                 [ngModel]="step.delayMs ?? 0"
-                (ngModelChange)="updateSelectedStep({ delayMs: +$event || 0 })"
+                (ngModelChange)="updateSelectedStep({ delayMs: $event ?? 0 })"
               />
-            </label>
-            <label class="field">
-              <span>Timeout (ms)</span>
-              <input
-                type="number"
+            </div>
+            <div class="field">
+              <span class="field-label">Timeout (ms)</span>
+              <p-inputnumber
+                [min]="0"
+                [useGrouping]="false"
+                size="small"
+                [fluid]="true"
                 [ngModel]="step.timeoutMs ?? 0"
-                (ngModelChange)="updateSelectedStep({ timeoutMs: +$event || 0 })"
+                (ngModelChange)="updateSelectedStep({ timeoutMs: $event ?? 0 })"
               />
-            </label>
-            <label class="field">
-              <span>Max Retries</span>
-              <input
-                type="number"
+            </div>
+            <div class="field">
+              <span class="field-label">Max Retries</span>
+              <p-inputnumber
+                [min]="0"
+                [useGrouping]="false"
+                size="small"
+                [fluid]="true"
                 [ngModel]="step.maxRetries ?? 0"
-                (ngModelChange)="updateSelectedStep({ maxRetries: +$event || 0 })"
+                (ngModelChange)="updateSelectedStep({ maxRetries: $event ?? 0 })"
               />
-            </label>
-            <label class="field">
-              <span>Retry Delay (ms)</span>
-              <input
-                type="number"
+            </div>
+            <div class="field">
+              <span class="field-label">Retry Delay (ms)</span>
+              <p-inputnumber
+                [min]="0"
+                [useGrouping]="false"
+                size="small"
+                [fluid]="true"
                 [ngModel]="step.retryDelayMs ?? 0"
-                (ngModelChange)="updateSelectedStep({ retryDelayMs: +$event || 0 })"
+                (ngModelChange)="updateSelectedStep({ retryDelayMs: $event ?? 0 })"
               />
-            </label>
+            </div>
           </div>
 
           @if (!hasDedicatedConfig(step)) {
-            <label class="field">
-              <span>Step Config (JSON)</span>
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label">Step Config (JSON)</span>
+                <p-button
+                  icon="pi pi-cog"
+                  [text]="true"
+                  [rounded]="true"
+                  size="small"
+                  severity="secondary"
+                  pTooltip="Open JSON Editor"
+                  tooltipPosition="left"
+                  (onClick)="openStepConfigEditor(step)"
+                />
+              </div>
               <textarea
+                pTextarea
+                pSize="small"
+                [fluid]="true"
                 rows="4"
+                class="mono-area"
                 [ngModel]="stepConfigText()"
                 (ngModelChange)="applyStepConfig($event)"
               ></textarea>
-            </label>
+            </div>
           }
 
-          <label class="field">
-            <span>Set Global Context (JSON)</span>
+          <div class="field">
+            <div class="field-label-row">
+              <span class="field-label">Set Global Context (JSON)</span>
+              <p-button
+                icon="pi pi-cog"
+                [text]="true"
+                [rounded]="true"
+                size="small"
+                severity="secondary"
+                pTooltip="Open JSON Editor"
+                tooltipPosition="left"
+                (onClick)="openSetContextEditor(step)"
+              />
+            </div>
             <textarea
+              pTextarea
+              pSize="small"
+              [fluid]="true"
               rows="3"
+              class="mono-area"
               [ngModel]="stepSetContextText()"
               (ngModelChange)="applyStepSetContext($event)"
             ></textarea>
-          </label>
+          </div>
         }
       </div>
     } @else if (selectedEdge(); as edge) {
       <div class="panel-header">
         <span class="panel-title-inline">Transition</span>
-        <button class="icon-btn btn-danger-ghost" (click)="deleteSelectedEdge()">Delete</button>
+        <p-button
+          label="Delete"
+          icon="pi pi-trash"
+          severity="danger"
+          [outlined]="true"
+          size="small"
+          (onClick)="deleteSelectedEdge()"
+        />
       </div>
 
       <div class="inspector-scroll">
         <div class="route-pill">
           <span>{{ edge.transition.from }}</span>
-          <span class="route-arrow">→</span>
+          <i class="pi pi-arrow-right route-arrow"></i>
           <span>{{ edge.transition.to }}</span>
         </div>
 
-        <label class="field">
-          <span>Condition Expression / Predicate</span>
+        <div class="field">
+          <span class="field-label">Condition Expression / Predicate</span>
           <input
             type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
             placeholder="e.g. amount > 100 or isVIP"
             [ngModel]="edge.transition.condition ?? ''"
             (ngModelChange)="updateSelectedEdge({ condition: $event })"
           />
-        </label>
+        </div>
 
-        <label class="field-check">
-          <input
-            type="checkbox"
+        <div class="p-check-row field">
+          <p-checkbox
+            [binary]="true"
+            inputId="edge-default"
+            size="small"
             [ngModel]="!!edge.transition.isDefault"
             (ngModelChange)="updateSelectedEdge({ isDefault: $event })"
           />
-          <span>Default / Fallback Route</span>
-        </label>
+          <label for="edge-default">Default / Fallback Route</label>
+        </div>
       </div>
     } @else {
       <div class="panel-header">
@@ -1029,106 +1382,226 @@
       </div>
 
       <div class="inspector-scroll">
-        <label class="field">
-          <span>Workflow ID</span>
+        <div class="field">
+          <span class="field-label">Workflow ID</span>
           <input
             type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
             [disabled]="!isNewWorkflow()"
             [ngModel]="workflow().id"
             (ngModelChange)="updateWorkflowField('id', $event)"
           />
-        </label>
+        </div>
 
-        <label class="field">
-          <span>Name</span>
+        <div class="field">
+          <span class="field-label">Name</span>
           <input
             type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
             [ngModel]="workflow().name"
             (ngModelChange)="updateWorkflowField('name', $event)"
           />
-        </label>
+        </div>
 
-        <label class="field">
-          <span>Version</span>
+        <div class="field">
+          <span class="field-label">Version</span>
           <input
             type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
             [ngModel]="workflow().version ?? ''"
             (ngModelChange)="updateWorkflowField('version', $event)"
           />
-        </label>
+        </div>
 
-        <label class="field">
-          <span>Description</span>
+        <div class="field">
+          <span class="field-label">Description</span>
           <textarea
+            pTextarea
+            pSize="small"
+            [fluid]="true"
             rows="2"
             [ngModel]="workflow().description ?? ''"
             (ngModelChange)="updateWorkflowField('description', $event)"
           ></textarea>
-        </label>
+        </div>
 
-        <label class="field">
-          <span>Start Step</span>
-          <select
+        <div class="field">
+          <span class="field-label">Start Step</span>
+          <p-select
+            [options]="startStepOptions()"
+            optionLabel="label"
+            optionValue="value"
+            size="small"
+            [fluid]="true"
+            appendTo="body"
+            placeholder="Select start step"
             [ngModel]="workflow().startStepId"
             (ngModelChange)="updateWorkflowField('startStepId', $event)"
-          >
-            @for (s of workflow().steps; track s.id) {
-              <option [value]="s.id">{{ s.name || s.id }}</option>
-            }
-          </select>
-        </label>
+          />
+        </div>
 
-        <label class="field">
-          <span>Global Config (JSON)</span>
+        <div class="task-config-card">
+          <div class="field-label-row">
+            <span class="group-label">Global Config (config.XXX)</span>
+            <p-button
+              label="Add"
+              icon="pi pi-plus"
+              [text]="true"
+              size="small"
+              (onClick)="addWorkflowConfigRow()"
+            />
+          </div>
+          @if (wfConfigRows().length === 0) {
+            <div class="empty-hint">No global parameters configured.</div>
+          }
+          @for (row of wfConfigRows(); track $index) {
+            <div class="kv-row">
+              <input
+                type="text"
+                pInputText
+                pSize="small"
+                [fluid]="true"
+                placeholder="Parameter"
+                [ngModel]="row.key"
+                (ngModelChange)="updateWorkflowConfigRow($index, 'key', $event)"
+              />
+              <input
+                type="text"
+                pInputText
+                pSize="small"
+                [fluid]="true"
+                placeholder="String value"
+                [ngModel]="row.value"
+                (ngModelChange)="updateWorkflowConfigRow($index, 'value', $event)"
+              />
+              <p-button
+                icon="pi pi-times"
+                severity="danger"
+                [text]="true"
+                [rounded]="true"
+                size="small"
+                pTooltip="Remove parameter"
+                (onClick)="removeWorkflowConfigRow($index)"
+              />
+            </div>
+          }
+          <div class="placeholder-hint">
+            Read-only string parameters referenced in steps as <code>config.XXX</code> or <code>{{ '{{config.XXX}}' }}</code>.
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="field-label-row">
+            <span class="field-label">Global Context (ctx.XXX)</span>
+            <p-button
+              icon="pi pi-cog"
+              [text]="true"
+              [rounded]="true"
+              size="small"
+              severity="secondary"
+              pTooltip="Open JSON Editor"
+              tooltipPosition="left"
+              (onClick)="openWorkflowContextEditor()"
+            />
+          </div>
           <textarea
-            rows="5"
-            [ngModel]="wfConfigText()"
-            (ngModelChange)="applyWorkflowConfig($event)"
+            pTextarea
+            pSize="small"
+            [fluid]="true"
+            rows="4"
+            class="mono-area"
+            [ngModel]="wfContextText()"
+            (ngModelChange)="applyWorkflowContext($event)"
           ></textarea>
-        </label>
+          <div class="placeholder-hint">
+            Shared mutable context across all tasks, referenced in steps as <code>ctx.XXX</code> or <code>{{ '{{ctx.XXX}}' }}</code>.
+          </div>
+        </div>
       </div>
     }
   </aside>
 
-  <!-- Floating Bottom Run & Monitor Drawer -->
-  @if (runDrawerOpen()) {
-    <section class="floating-drawer" [class.drawer-expanded-left]="paletteExpanded()">
-      <div class="drawer-head">
-        <strong>Run &amp; Execution Monitor</strong>
-        <div class="bar-group">
-          <button class="icon-btn btn-run" [disabled]="running()" (click)="runWorkflow()">
-            {{ running() ? 'Running...' : '▶ Execute' }}
-          </button>
-          <button class="icon-btn" (click)="runDrawerOpen.set(false)">Close</button>
+  <!-- PrimeNG Bottom Run & Execution Monitor Drawer (headless — no header) -->
+  <p-drawer
+    [visible]="runDrawerOpen()"
+    (visibleChange)="runDrawerOpen.set($event)"
+    position="bottom"
+    [modal]="false"
+    [style]="{ height: '245px' }"
+  >
+    <ng-template #headless>
+      <div class="drawer-headless">
+        <div class="drawer-toolbar">
+          <p-button
+            [label]="running() ? 'Running...' : 'Execute'"
+            icon="pi pi-play"
+            severity="success"
+            size="small"
+            [loading]="running()"
+            (onClick)="runWorkflow()"
+          />
+          <p-button
+            icon="pi pi-times"
+            [text]="true"
+            [rounded]="true"
+            severity="secondary"
+            size="small"
+            pTooltip="Close panel"
+            tooltipPosition="top"
+            (onClick)="runDrawerOpen.set(false)"
+          />
         </div>
-      </div>
 
-      <div class="drawer-grid">
-        <div class="drawer-pane">
-          <div class="group-label">Input JSON</div>
-          <textarea
-            class="code-box"
-            [ngModel]="runInputText()"
-            (ngModelChange)="runInputText.set($event)"
-          ></textarea>
-        </div>
-
-        @if (lastInstance(); as inst) {
+        <div class="drawer-grid">
           <div class="drawer-pane">
-            <div class="group-label">
-              Output
-              <span [class]="'status-pill status-' + statusLabel(inst.status).toLowerCase()">
-                {{ statusLabel(inst.status) }}
-              </span>
+            <div class="field-label-row">
+              <div class="group-label">Input JSON</div>
+              <p-button
+                icon="pi pi-cog"
+                [text]="true"
+                [rounded]="true"
+                size="small"
+                severity="secondary"
+                pTooltip="Open JSON Editor"
+                tooltipPosition="top"
+                (onClick)="openRunInputEditor()"
+              />
             </div>
-            <pre class="code-box">{{ formatJSON(inst.output ?? inst.error) }}</pre>
+            <textarea
+              pTextarea
+              pSize="small"
+              [fluid]="true"
+              rows="6"
+              class="mono-area drawer-input"
+              [ngModel]="runInputText()"
+              (ngModelChange)="runInputText.set($event)"
+            ></textarea>
           </div>
 
-          <div class="drawer-pane drawer-pane-wide">
-            <div class="group-label">Step Trace ({{ inst.steps.length }})</div>
-            <div class="table-wrap">
-              <table class="trace-table">
-                <thead>
+          @if (lastInstance(); as inst) {
+            <div class="drawer-pane">
+              <div class="group-label">
+                <span>Output</span>
+                <p-tag [value]="statusLabel(inst.status)" [severity]="statusSeverity(inst.status)" />
+              </div>
+              <pre class="code-box">{{ formatJSON(inst.output ?? inst.error) }}</pre>
+            </div>
+
+            <div class="drawer-pane drawer-pane-wide">
+              <div class="group-label">Step Trace ({{ inst.steps.length }})</div>
+              <p-table
+                [value]="inst.steps"
+                size="small"
+                [scrollable]="true"
+                scrollHeight="155px"
+              >
+                <ng-template #header>
                   <tr>
                     <th>Step</th>
                     <th>Type</th>
@@ -1136,23 +1609,37 @@
                     <th>Status</th>
                     <th>Time</th>
                   </tr>
-                </thead>
-                <tbody>
-                  @for (s of inst.steps; track $index) {
-                    <tr>
-                      <td>{{ s.stepId }}</td>
-                      <td>{{ stepTypeLabel(s.stepType) }}</td>
-                      <td>{{ s.branch || '—' }}</td>
-                      <td>{{ statusLabel(s.status) }}</td>
-                      <td>{{ s.durationMs ?? 0 }}ms</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
+                </ng-template>
+                <ng-template #body let-s>
+                  <tr>
+                    <td>{{ s.stepId }}</td>
+                    <td>{{ stepTypeLabel(s.stepType) }}</td>
+                    <td>{{ s.branch || '—' }}</td>
+                    <td><p-tag [value]="statusLabel(s.status)" [severity]="statusSeverity(s.status)" /></td>
+                    <td>{{ s.durationMs ?? 0 }}ms</td>
+                  </tr>
+                </ng-template>
+              </p-table>
             </div>
-          </div>
-        }
+          }
+        </div>
       </div>
-    </section>
-  }
+    </ng-template>
+  </p-drawer>
+
+  <app-json-editor-dialog
+    [visible]="jsonDialogVisible()"
+    (visibleChange)="jsonDialogVisible.set($event)"
+    [title]="jsonDialogTitle()"
+    [jsonText]="jsonDialogValue()"
+    [rootObjectOnly]="jsonDialogRootObjectOnly()"
+    [allowUnquotedTemplates]="jsonDialogAllowUnquoted()"
+    (save)="onJsonEditorSave($event)"
+  />
+
+  <app-template-gallery-dialog
+    [visible]="templateDialogVisible()"
+    (visibleChange)="templateDialogVisible.set($event)"
+    (selectTemplate)="onSelectTemplate($event)"
+  />
 </div>

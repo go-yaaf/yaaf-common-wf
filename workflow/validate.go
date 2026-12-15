@@ -27,6 +27,18 @@ func ValidateDefinition(d *model.WorkflowDefinition) error {
 		return fmt.Errorf("%w: workflow must contain at least one step", ErrInvalidDefinition)
 	}
 
+	seenConfigKeys := make(map[string]struct{}, len(d.Config))
+	for i, param := range d.Config {
+		key := strings.TrimSpace(param.Key)
+		if key == "" {
+			return fmt.Errorf("%w: global config parameter at index %d has empty key", ErrInvalidDefinition, i)
+		}
+		if _, dup := seenConfigKeys[key]; dup {
+			return fmt.Errorf("%w: duplicate global config parameter key %q", ErrInvalidDefinition, key)
+		}
+		seenConfigKeys[key] = struct{}{}
+	}
+
 	var (
 		initialStepID string
 		initialCount  int

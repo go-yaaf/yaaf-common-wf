@@ -38,11 +38,12 @@ func TestJSONMapTask(t *testing.T) {
 		AddTask("seed", "seed").
 		AddTask("reshape", jsonmap.TaskName,
 			workflow.WithConfig(jsonmap.ConfigMapping, entity.Json{
-				"orderId": "$.order.id",
-				"total":   "$.order.amount",
-				"traceId": "$ctx.traceId",
+				"orderId":    "$.order.id",
+				"total":      "$.order.amount",
+				"typedTotal": "{{step.order.amount}}",
+				"traceId":    "ctx.traceId",
 				"meta": entity.Json{
-					"env":    "$cfg.env",
+					"env":    "config.env",
 					"source": "checkout",
 				},
 			}),
@@ -61,6 +62,7 @@ func TestJSONMapTask(t *testing.T) {
 	assert.JSONEq(t, `{
 		"orderId": "ORD-1",
 		"total": 99.5,
+		"typedTotal": 99.5,
 		"traceId": "tr-42",
 		"meta": {"env": "prod", "source": "checkout"}
 	}`, string(inst.Output))

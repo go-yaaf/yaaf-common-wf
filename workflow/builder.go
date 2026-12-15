@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"sort"
 	"time"
 
 	"github.com/go-yaaf/yaaf-common/entity"
@@ -154,6 +155,8 @@ func NewBuilder(id, name string) *WorkflowBuilder {
 				Props:     make(entity.Json),
 			},
 			Name:        name,
+			Config:      make([]entity.Tuple[string, string], 0),
+			Context:     make(entity.Json),
 			Steps:       make([]model.StepDefinition, 0),
 			Transitions: make([]model.Transition, 0),
 		},
@@ -172,25 +175,62 @@ func (b *WorkflowBuilder) Description(description string) *WorkflowBuilder {
 	return b
 }
 
-// Config sets a global workflow-level configuration variable shared across all steps.
-func (b *WorkflowBuilder) Config(key string, value any) *WorkflowBuilder {
-	if b.def.Config == nil {
-		b.def.Config = make(entity.Json)
+// Config sets a read-only workflow-level global configuration parameter (string key-value tuple)
+// referenced by steps via config.XXX. If key already exists, its value is updated in place.
+func (b *WorkflowBuilder) Config(key, value string) *WorkflowBuilder {
+	for i := range b.def.Config {
+		if b.def.Config[i].Key == key {
+			b.def.Config[i].Value = value
+			return b
+		}
 	}
-	b.def.Config[key] = value
+	b.def.Config = append(b.def.Config, entity.Tuple[string, string]{Key: key, Value: value})
 	return b
 }
 
-// Configs merges a map of global workflow-level configuration variables shared across all steps.
-func (b *WorkflowBuilder) Configs(vars entity.Json) *WorkflowBuilder {
+// Configs merges a map of read-only workflow-level global configuration parameters (sorted by key).
+func (b *WorkflowBuilder) Configs(vars map[string]string) *WorkflowBuilder {
 	if len(vars) == 0 {
 		return b
 	}
-	if b.def.Config == nil {
-		b.def.Config = make(entity.Json, len(vars))
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.Config(k, vars[k])
+	}
+	return b
+}
+
+// ConfigTuples appends/updates read-only workflow-level global configuration tuples.
+func (b *WorkflowBuilder) ConfigTuples(tuples ...entity.Tuple[string, string]) *WorkflowBuilder {
+	for _, t := range tuples {
+		b.Config(t.Key, t.Value)
+	}
+	return b
+}
+
+// Context sets an initial variable in the shared workflow context (ctx.XXX).
+func (b *WorkflowBuilder) Context(key string, value any) *WorkflowBuilder {
+	if b.def.Context == nil {
+		b.def.Context = make(entity.Json)
+	}
+	b.def.Context[key] = value
+	return b
+}
+
+// Contexts merges initial variables into the shared workflow context (ctx.XXX).
+func (b *WorkflowBuilder) Contexts(vars entity.Json) *WorkflowBuilder {
+	if len(vars) == 0 {
+		return b
+	}
+	if b.def.Context == nil {
+		b.def.Context = make(entity.Json, len(vars))
 	}
 	for k, v := range vars {
-		b.def.Config[k] = v
+		b.def.Context[k] = v
 	}
 	return b
 }
@@ -354,7 +394,8 @@ func (b *WorkflowBuilder) Chain(stepIDs ...string) *WorkflowBuilder {
 // Build validates and returns the constructed model.WorkflowDefinition.
 func (b *WorkflowBuilder) Build() (*model.WorkflowDefinition, error) {
 	copyDef := b.def
-	copyDef.Config = cloneJsonMap(b.def.Config)
+	copyDef.Config = cloneConfigTuples(b.def.Config)
+	copyDef.Context = deepCloneJsonMap(b.def.Context)
 	copyDef.Steps = make([]model.StepDefinition, len(b.def.Steps))
 	for i, s := range b.def.Steps {
 		s.Config = cloneJsonMap(s.Config)

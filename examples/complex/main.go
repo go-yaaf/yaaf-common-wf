@@ -77,9 +77,10 @@ func main() {
 	def, err := workflow.NewBuilder("ecommerce-fulfillment", "E-Commerce Order Fulfillment").
 		Version("1.0").
 		Description("Sequential validation, conditional risk/VIP routing, parallel billing & logistics fork/join, and post-join confirmation.").
-		// Global workflow configuration shared across all steps
-		Config("vipDiscountRate", 0.10).
+		// Read-only global workflow configuration parameters (config.XXX) and initial shared context (ctx.XXX)
+		Config("vipDiscountRate", "0.10").
 		Config("warehouse", "US-EAST-1").
+		Context("environment", "production").
 		// Independent steps
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("parse-order", "order.parse").

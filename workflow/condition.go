@@ -25,10 +25,11 @@ func TypedCondition[In any](fn func(ctx context.Context, in In) (bool, error)) C
 	}
 }
 
-// EvaluateCondition evaluates a transition condition against JSON data.
+// EvaluateCondition evaluates a transition condition against JSON data, shared context (ctx.XXX),
+// and workflow/step configuration (config.XXX).
 // If a ConditionFunc with the exact name is registered in reg, it is invoked.
-// Otherwise, expr is evaluated as a JSON field expression (e.g. "amount > 100",
-// "status == 'approved'", "customer.vip == true", "active", "!blocked").
+// Otherwise, expr is evaluated as a field expression (e.g. "amount > 100",
+// "ctx.tier == 'vip'", "amount >= config.threshold", "active", "!blocked").
 func EvaluateCondition(ctx context.Context, reg *TaskRegistry, expr string, input json.RawMessage) (bool, error) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
@@ -39,12 +40,12 @@ func EvaluateCondition(ctx context.Context, reg *TaskRegistry, expr string, inpu
 			return fn(ctx, cloneRawJSON(input))
 		}
 	}
-	return evalExpression(expr, input)
+	return evalExpression(ctx, expr, input)
 }
 
 var operators = []string{"==", "!=", ">=", "<=", ">", "<"}
 
-func evalExpression(expr string, input json.RawMessage) (bool, error) {
+func evalExpression(ctx context.Context, expr string, input json.RawMessage) (bool, error) {
 	var data any
 	if len(input) > 0 {
 		if err := json.Unmarshal(input, &data); err != nil {
@@ -60,10 +61,18 @@ func evalExpression(expr string, input json.RawMessage) (bool, error) {
 			if leftPath == "" || rightRaw == "" {
 				return false, fmt.Errorf("invalid condition expression %q", expr)
 			}
-			leftVal, exists := lookupPath(data, leftPath)
-			rightVal, err := parseLiteral(rightRaw)
-			if err != nil {
-				return false, fmt.Errorf("condition %q: %w", expr, err)
+			leftVal, exists := resolveOperandValue(ctx, data, leftPath)
+			var (
+				rightVal any
+				err      error
+			)
+			if hasVarPrefix(rightRaw) {
+				rightVal, _ = resolveOperandValue(ctx, data, rightRaw)
+			} else {
+				rightVal, err = parseLiteral(rightRaw)
+				if err != nil {
+					return false, fmt.Errorf("condition %q: %w", expr, err)
+				}
 			}
 			return compareValues(leftVal, exists, op, rightVal)
 		}
@@ -76,18 +85,57 @@ func evalExpression(expr string, input json.RawMessage) (bool, error) {
 		negate = true
 		path = strings.TrimSpace(path[1:])
 	}
-	val, exists := lookupPath(data, path)
+	val, exists := resolveOperandValue(ctx, data, path)
 	if !exists {
 		return negate, nil
 	}
-	b, ok := val.(bool)
-	if !ok {
+	var b bool
+	switch v := val.(type) {
+	case bool:
+		b = v
+	case string:
+		if strings.EqualFold(strings.TrimSpace(v), "true") {
+			b = true
+		} else if strings.EqualFold(strings.TrimSpace(v), "false") {
+			b = false
+		} else {
+			return false, fmt.Errorf("condition %q: field %q is not a boolean", expr, path)
+		}
+	default:
 		return false, fmt.Errorf("condition %q: field %q is not a boolean", expr, path)
 	}
 	if negate {
 		return !b, nil
 	}
 	return b, nil
+}
+
+func hasVarPrefix(expr string) bool {
+	return strings.HasPrefix(expr, "ctx.") ||
+		strings.HasPrefix(expr, "config.") ||
+		strings.HasPrefix(expr, "cfg.") ||
+		strings.HasPrefix(expr, "step.") ||
+		strings.HasPrefix(expr, "input.") ||
+		strings.HasPrefix(expr, "$.")
+}
+
+func resolveOperandValue(ctx context.Context, data any, rawPath string) (any, bool) {
+	switch {
+	case strings.HasPrefix(rawPath, "ctx."):
+		return lookupMapOrPath(map[string]any(GlobalContextFrom(ctx).Snapshot()), rawPath[4:])
+	case strings.HasPrefix(rawPath, "config."):
+		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), rawPath[7:])
+	case strings.HasPrefix(rawPath, "cfg."):
+		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), rawPath[4:])
+	case strings.HasPrefix(rawPath, "step."):
+		return lookupPath(data, rawPath[5:])
+	case strings.HasPrefix(rawPath, "input."):
+		return lookupPath(data, rawPath[6:])
+	case strings.HasPrefix(rawPath, "$."):
+		return lookupPath(data, rawPath[2:])
+	default:
+		return lookupPath(data, rawPath)
+	}
 }
 
 func lookupPath(data any, path string) (any, bool) {
@@ -126,6 +174,19 @@ func parseLiteral(raw string) (any, error) {
 	return nil, fmt.Errorf("unsupported literal %q", raw)
 }
 
+func toFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}
+
 func compareValues(left any, exists bool, op string, right any) (bool, error) {
 	if !exists {
 		if op == "==" {
@@ -147,11 +208,25 @@ func compareValues(left any, exists bool, op string, right any) (bool, error) {
 		}
 	}
 
-	// Numeric comparison (encoding/json decodes all JSON numbers to float64)
-	if lf, lok := left.(float64); lok {
-		rf, rok := right.(float64)
-		if !rok {
-			return false, fmt.Errorf("cannot compare number with %T", right)
+	// Numeric comparison (normalizes float64, int, int64, and numeric string when compared with a number)
+	lf, lNum := toFloat64(left)
+	rf, rNum := toFloat64(right)
+	if lNum && !rNum {
+		if rs, ok := right.(string); ok {
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(rs), 64); err == nil {
+				rf, rNum = parsed, true
+			}
+		}
+	} else if !lNum && rNum {
+		if ls, ok := left.(string); ok {
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(ls), 64); err == nil {
+				lf, lNum = parsed, true
+			}
+		}
+	}
+	if lNum || rNum {
+		if !lNum || !rNum {
+			return false, fmt.Errorf("cannot compare %T with %T", left, right)
 		}
 		switch op {
 		case "==":
@@ -166,6 +241,36 @@ func compareValues(left any, exists bool, op string, right any) (bool, error) {
 			return lf < rf, nil
 		case "<=":
 			return lf <= rf, nil
+		}
+	}
+
+	// Boolean comparison (supports comparing bool with boolean strings from config.XXX)
+	lb, lBool := left.(bool)
+	rb, rBool := right.(bool)
+	if lBool && !rBool {
+		if rs, ok := right.(string); ok {
+			if parsed, err := strconv.ParseBool(strings.TrimSpace(rs)); err == nil {
+				rb, rBool = parsed, true
+			}
+		}
+	} else if !lBool && rBool {
+		if ls, ok := left.(string); ok {
+			if parsed, err := strconv.ParseBool(strings.TrimSpace(ls)); err == nil {
+				lb, lBool = parsed, true
+			}
+		}
+	}
+	if lBool || rBool {
+		if !lBool || !rBool {
+			return false, fmt.Errorf("cannot compare %T with %T", left, right)
+		}
+		switch op {
+		case "==":
+			return lb == rb, nil
+		case "!=":
+			return lb != rb, nil
+		default:
+			return false, fmt.Errorf("operator %q is not supported for booleans", op)
 		}
 	}
 
@@ -188,22 +293,6 @@ func compareValues(left any, exists bool, op string, right any) (bool, error) {
 			return ls < rs, nil
 		case "<=":
 			return ls <= rs, nil
-		}
-	}
-
-	// Boolean comparison
-	if lb, lok := left.(bool); lok {
-		rb, rok := right.(bool)
-		if !rok {
-			return false, fmt.Errorf("cannot compare bool with %T", right)
-		}
-		switch op {
-		case "==":
-			return lb == rb, nil
-		case "!=":
-			return lb != rb, nil
-		default:
-			return false, fmt.Errorf("operator %q is not supported for booleans", op)
 		}
 	}
 

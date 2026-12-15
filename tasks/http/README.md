@@ -32,10 +32,10 @@ Every string field in `HttpTaskConfig` (`Verb`, `Endpoint`, header keys and valu
 
 | Syntax | Source |
 | --- | --- |
-| `{{ctx.path}}` | Workflow runtime `GlobalContext` (dot-separated nested paths supported) |
-| `{{cfg.path}}` | Merged static workflow & step `Config` |
+| `{{ctx.path}}` | Shared mutable workflow `Context` (dot-separated nested paths supported) |
+| `{{config.path}}` | Read-only global workflow `Config` parameters (`[]Tuple[string, string]`) and step `Config` (alias: `{{cfg.path}}`) |
 | `{{step.path}}` / `{{input.path}}` / `{{$.path}}` | Current step JSON input (output of the previous step or workflow input) |
-| `{{path}}` | Auto-lookup order: step input → `GlobalContext` → static `Config` |
+| `{{path}}` | Auto-lookup order: step input → `Context` → `Config` |
 
 If a placeholder cannot be resolved, it is left unchanged.
 
@@ -71,7 +71,7 @@ def, err := workflow.NewBuilder("create-order", "Create Order").
 	AddTask("post-order", httptask.TaskName,
 		workflow.WithHttpConfig(model.HttpTaskConfig{
 			Verb:     model.HttpVerbs.POST,
-			Endpoint: "{{cfg.apiBaseUrl}}/orders/{{step.orderId}}",
+			Endpoint: "{{config.apiBaseUrl}}/orders/{{step.orderId}}",
 			Headers: map[string]string{
 				"Authorization": "Bearer {{ctx.authToken}}",
 				"X-Tenant-Id":   "{{tenantId}}",

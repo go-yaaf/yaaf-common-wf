@@ -13,6 +13,8 @@ tasks.MustRegisterAll(reg) // registers "notify.webhook", "notify.slack", and "n
 
 ## Configuration Variables
 
+All string fields (`url`, `headers`, `message`, `text`, `title`, `channel`, `username`, `iconEmoji`, `themeColor`, `summary`) support `{{ctx.XXX}}` (shared workflow context), `{{config.XXX}}` (read-only global config parameters / step config), and `{{step.XXX}}` placeholders.
+
 ### Common (All Providers)
 
 | Constant | Key | Type | Required | Default / Behavior |

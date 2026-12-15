@@ -9,7 +9,7 @@
 ```text
 yaaf-common-wf/
 ├── model/                 # Persistent BaseEntityEx entities, @Data structs, and @Enum codes (1 type per file)
-│   ├── WorkflowDefinition.go   # @Entity: wf_def  (StartStepId, Config, Steps, Transitions)
+│   ├── WorkflowDefinition.go   # @Entity: wf_def  (StartStepId, Config []Tuple[string,string], Context Json, Steps, Transitions)
 │   ├── WorkflowInstance.go     # @Entity: wf_inst (Status, Input, Output, Context, Steps, timestamps)
 │   ├── StepDefinition.go       # @Data (Id, Name, Type, Task, FailFast, DelayMs, TimeoutMs, MaxRetries, RetryDelayMs, Config, SetContext)
 │   ├── StepInstance.go         # @Data (per-step execution log: Input, Output, Status, RetryCount, DurationMs)
@@ -22,8 +22,8 @@ yaaf-common-wf/
 │   ├── builder.go              # Fluent programmatic WorkflowBuilder + StepOptions
 │   ├── task.go                 # TaskFunc, TypedTask[In, Out], TaskRegistry (tasks + conditions)
 │   ├── condition.go            # ConditionFunc, TypedCondition[In], built-in JSON expression evaluator
-│   ├── config.go               # Context helpers for static workflow/step Config variables
-│   ├── context.go              # Thread-safe runtime GlobalContext (SetVar / GetVar* / DeleteVar)
+│   ├── config.go               # Context helpers for read-only Config (config.XXX) & step config variables
+│   ├── context.go              # Thread-safe shared mutable workflow Context (ctx.XXX: SetVar / GetVar* / DeleteVar)
 │   ├── codec.go                # ToJSON, FromJSON, SaveToFile, LoadFromFile
 │   ├── validate.go             # Structural & DAG cycle validation (ValidateDefinition, ValidateDefinitionTasks)
 │   ├── store.go                # Store, InstanceStore, DefinitionStore interfaces
@@ -54,9 +54,9 @@ yaaf-common-wf/
    * Every `TaskFunc` has signature `func(ctx context.Context, input json.RawMessage) (json.RawMessage, error)`.
    * Use `workflow.TypedTask[In, Out](fn)` to wrap strongly-typed Go functions without manual JSON boilerplate.
    * On `FORK` → `JOIN`, each branch runs concurrently with the fork's input JSON. At `JOIN`, outputs are aggregated into a JSON object keyed by the **arriving step ID** of each branch (e.g. `{"charge": {...}, "reserve": {...}}`).
-4. **Static Config vs. Runtime Global Context**:
-   * **Static Config** (`WorkflowDefinition.Config` and `StepDefinition.Config`, type `entity.Json`): Defined in the workflow blueprint. Read inside tasks/conditions via `workflow.GetConfig*` (`GetConfig`, `GetConfigString`, `GetConfigInt`, `GetConfigFloat`, `GetConfigBool`, `ConfigFromContext`). **Step-level config overrides workflow-level config** for the same key.
-   * **Runtime Global Context** (`GlobalContext`, persisted on `WorkflowInstance.Context`): Thread-safe mutable key/value store shared across all steps (including parallel branches). Accessed via `workflow.SetVar`, `GetVar*`, `DeleteVar`, or declaratively via step option `workflow.WithSetContext(key, "$.path.in.output")`.
+4. **Read-Only `Config` (`config.XXX`) vs. Shared Mutable `Context` (`ctx.XXX`)**:
+   * **Read-Only Global Config (`WorkflowDefinition.Config` `[]entity.Tuple[string, string]`) & Step Config (`StepDefinition.Config` `entity.Json`)**: Defined in the workflow blueprint. Global config is an ordered list of string key-value tuples only read by steps via `config.XXX` placeholders/expressions or `workflow.GetWorkflowConfig` / `workflow.GetConfig*` (`GetConfig`, `GetConfigString`, `GetConfigInt`, `GetConfigFloat`, `GetConfigBool`, `ConfigFromContext`). **Step-level config overrides global config** for the same key.
+   * **Shared Mutable Workflow Context (`WorkflowDefinition.Context` → `GlobalContext`, persisted on `WorkflowInstance.Context`)**: Seeded from `WorkflowDefinition.Context` at run start; thread-safe mutable key/value map shared across all steps (including parallel branches) where tasks can read, modify, or add attributes via `workflow.SetVar`, `GetVar*`, `DeleteVar`, declaratively via `workflow.WithSetContext(key, "$.path.in.output")`, or via `ctx.XXX` placeholders/expressions.
 
 ---
 
@@ -154,7 +154,7 @@ Register all built-in tasks via `tasks.MustRegisterAll(reg)`. See each subfolder
 | --- | --- | --- | --- |
 | `http.request` | `tasks/http` (`httptask`) | Invoke HTTP/REST endpoints with method, endpoint, body, headers | `tasks/http/README.md` |
 | `smtp.send` | `tasks/smtp` (`smtptask`) | Send plain-text/HTML emails via SMTP (TLS/STARTTLS, CC, BCC) | `tasks/smtp/README.md` |
-| `json.map` | `tasks/jsonmap` (`jsonmap`) | Reshape/map JSON using `$.`, `$ctx.`, `$cfg.`, and literals | `tasks/jsonmap/README.md` |
+| `json.map` | `tasks/jsonmap` (`jsonmap`) | Reshape/map JSON using `$.`, `ctx.`, `config.`, and literals | `tasks/jsonmap/README.md` |
 | `template.render` | `tasks/template` (`templatetask`) | Render Go `text/template` or `html/template` from Input/Context/Config | `tasks/template/README.md` |
 | `notify.webhook` | `tasks/notify` (`notify`) | POST JSON payloads to generic webhooks | `tasks/notify/README.md` |
 | `notify.slack` | `tasks/notify` (`notify`) | Post messages/blocks to Slack Incoming Webhooks | `tasks/notify/README.md` |

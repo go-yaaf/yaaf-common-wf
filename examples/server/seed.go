@@ -24,7 +24,7 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 			workflow.WithStepName("Normalize Input"),
 			workflow.WithConfig(jsonmap.ConfigMapping, entity.Json{
 				"name":    "$.name",
-				"company": "$cfg.company",
+				"company": "config.company",
 			}),
 		).
 		AddTask("render", templatetask.TaskName,
@@ -47,6 +47,7 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 		Version("1.0").
 		Description("Routes orders conditionally, forks billing & logistics in parallel, joins results, and maps a summary.").
 		Config("warehouse", "US-EAST-1").
+		Context("environment", "demo").
 		AddInitial("start", model.TriggerTypeCodes.ENTITY_CHANGE,
 			workflow.WithStepName("Order Created"),
 			workflow.WithConfig("entityName", "Order"),
@@ -75,7 +76,7 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 			workflow.WithStepName("Reserve Inventory"),
 			workflow.WithConfig(jsonmap.ConfigMapping, entity.Json{
 				"reserved":  true,
-				"warehouse": "$cfg.warehouse",
+				"warehouse": "config.warehouse",
 				"orderId":   "$.orderId",
 			}),
 		).
@@ -84,7 +85,7 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 			workflow.WithStepName("Build Summary"),
 			workflow.WithConfig(jsonmap.ConfigMapping, entity.Json{
 				"status":    "fulfilled",
-				"orderId":   "$ctx.orderId",
+				"orderId":   "ctx.orderId",
 				"receiptId": "$.charge.receiptId",
 				"warehouse": "$.reserve.warehouse",
 			}),

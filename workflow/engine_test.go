@@ -365,8 +365,8 @@ func TestEngineWorkflowAndStepConfigVariables(t *testing.T) {
 
 	def, err := workflow.NewBuilder("cfg-wf", "Config Test").
 		Config("dbConnectionString", "postgres://global-host/app").
-		Config("timeoutSec", 30).
-		Config("readOnly", false).
+		Config("timeoutSec", "30").
+		Config("readOnly", "false").
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddFork("fork").
 		AddTask("use-global", "step.readConfig").
@@ -414,6 +414,8 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 	reg := workflow.NewTaskRegistry()
 
 	reg.MustRegister("init", func(ctx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		tag, _ := workflow.GetVarString(ctx, "initialTag")
+		workflow.SetVar(ctx, "initialTag", tag+"-updated")
 		workflow.SetVar(ctx, "traceId", "trace-999")
 		workflow.SetVar(ctx, "needsEscalation", true)
 		return in, nil
@@ -434,14 +436,21 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 	reg.MustRegister("escalate", func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 		a, _ := workflow.GetVarString(ctx, "branchA")
 		b, _ := workflow.GetVarInt(ctx, "branchBCount")
+		tag, _ := workflow.GetVarString(ctx, "initialTag")
+		mode, _ := workflow.GetWorkflowConfig(ctx, "mode")
 		workflow.SetVar(ctx, "finalized", true)
 		return json.Marshal(map[string]any{
 			"branchA":      a,
 			"branchBCount": b,
+			"tag":          tag,
+			"mode":         mode,
 		})
 	})
 
 	def, err := workflow.NewBuilder("ctx-wf", "Global Context Test").
+		Config("mode", "auto").
+		Config("minAmount", "100").
+		Context("initialTag", "v1").
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("init", "init").
 		AddFork("fork").
@@ -455,9 +464,9 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 		Connect("fork", "b").
 		Connect("a", "join").
 		Connect("b", "join").
-		ConnectWhen("join", "escalate", "shouldEscalate").
+		ConnectWhen("join", "escalate", "ctx.needsEscalation == true").
 		ConnectDefault("join", "end").
-		Connect("escalate", "end").
+		ConnectWhen("escalate", "end", "config.mode == 'auto'").
 		Build()
 	require.NoError(t, err)
 
@@ -466,13 +475,16 @@ func TestEngineGlobalRuntimeContext(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
-	assert.JSONEq(t, `{"branchA":"ok:trace-999","branchBCount":42}`, string(inst.Output))
+	assert.JSONEq(t, `{"branchA":"ok:trace-999","branchBCount":42,"tag":"v1-updated","mode":"auto"}`, string(inst.Output))
 
 	stored, err := engine.GetInstance(context.Background(), inst.Id)
 	require.NoError(t, err)
+	assert.Equal(t, "v1-updated", stored.Context["initialTag"])
 	assert.Equal(t, "trace-999", stored.Context["traceId"])
 	assert.Equal(t, "ok:trace-999", stored.Context["branchA"])
 	assert.Equal(t, true, stored.Context["finalized"])
+	// Verify initial definition Context was not mutated by runtime execution
+	assert.Equal(t, "v1", def.Context["initialTag"])
 }
 
 func TestEngineStepDelayRetryTimeoutAndSetContext(t *testing.T) {

@@ -69,8 +69,9 @@ func NewWebhook(client *http.Client) workflow.TaskFunc {
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		var body []byte
 		if raw, exists := workflow.GetConfig(ctx, ConfigPayload); exists && raw != nil {
+			resolvedPayload := workflow.ResolveValuePlaceholders(ctx, input, raw)
 			var err error
-			body, err = json.Marshal(raw)
+			body, err = json.Marshal(resolvedPayload)
 			if err != nil {
 				return nil, fmt.Errorf("notify.webhook: marshal payload: %w", err)
 			}
@@ -79,7 +80,7 @@ func NewWebhook(client *http.Client) workflow.TaskFunc {
 		} else {
 			body = []byte(`{}`)
 		}
-		return sendJSONNotification(ctx, c, "webhook", body)
+		return sendJSONNotification(ctx, c, "webhook", input, body)
 	}
 }
 
@@ -89,6 +90,7 @@ func NewSlack(client *http.Client) workflow.TaskFunc {
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		msg := resolveMessage(ctx, input)
 		title, _ := workflow.GetConfigString(ctx, ConfigTitle)
+		title = workflow.ResolvePlaceholders(ctx, input, title)
 		if title != "" && msg != "" {
 			msg = fmt.Sprintf("*%s*\n%s", title, msg)
 		} else if title != "" {
@@ -100,16 +102,16 @@ func NewSlack(client *http.Client) workflow.TaskFunc {
 			payload["text"] = msg
 		}
 		if ch, ok := workflow.GetConfigString(ctx, ConfigChannel); ok && ch != "" {
-			payload["channel"] = ch
+			payload["channel"] = workflow.ResolvePlaceholders(ctx, input, ch)
 		}
 		if user, ok := workflow.GetConfigString(ctx, ConfigUsername); ok && user != "" {
-			payload["username"] = user
+			payload["username"] = workflow.ResolvePlaceholders(ctx, input, user)
 		}
 		if emoji, ok := workflow.GetConfigString(ctx, ConfigIconEmoji); ok && emoji != "" {
-			payload["icon_emoji"] = emoji
+			payload["icon_emoji"] = workflow.ResolvePlaceholders(ctx, input, emoji)
 		}
 		if blocks, exists := workflow.GetConfig(ctx, ConfigBlocks); exists && blocks != nil {
-			payload["blocks"] = blocks
+			payload["blocks"] = workflow.ResolveValuePlaceholders(ctx, input, blocks)
 		}
 		if len(payload) == 0 {
 			return nil, fmt.Errorf("notify.slack: missing message/text or blocks")
@@ -119,7 +121,7 @@ func NewSlack(client *http.Client) workflow.TaskFunc {
 		if err != nil {
 			return nil, fmt.Errorf("notify.slack: marshal payload: %w", err)
 		}
-		return sendJSONNotification(ctx, c, "slack", body)
+		return sendJSONNotification(ctx, c, "slack", input, body)
 	}
 }
 
@@ -129,15 +131,18 @@ func NewTeams(client *http.Client) workflow.TaskFunc {
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		msg := resolveMessage(ctx, input)
 		title, _ := workflow.GetConfigString(ctx, ConfigTitle)
+		title = workflow.ResolvePlaceholders(ctx, input, title)
 		if msg == "" && title == "" {
 			return nil, fmt.Errorf("notify.teams: missing message/text or title")
 		}
 
 		themeColor, ok := workflow.GetConfigString(ctx, ConfigThemeColor)
+		themeColor = workflow.ResolvePlaceholders(ctx, input, themeColor)
 		if !ok || strings.TrimSpace(themeColor) == "" {
 			themeColor = "0076D7"
 		}
 		summary, ok := workflow.GetConfigString(ctx, ConfigSummary)
+		summary = workflow.ResolvePlaceholders(ctx, input, summary)
 		if !ok || strings.TrimSpace(summary) == "" {
 			if title != "" {
 				summary = title
@@ -159,7 +164,7 @@ func NewTeams(client *http.Client) workflow.TaskFunc {
 		if err != nil {
 			return nil, fmt.Errorf("notify.teams: marshal payload: %w", err)
 		}
-		return sendJSONNotification(ctx, c, "teams", body)
+		return sendJSONNotification(ctx, c, "teams", input, body)
 	}
 }
 
@@ -172,10 +177,10 @@ func resolveClient(client *http.Client) *http.Client {
 
 func resolveMessage(ctx context.Context, input json.RawMessage) string {
 	if m, ok := workflow.GetConfigString(ctx, ConfigMessage); ok && m != "" {
-		return m
+		return workflow.ResolvePlaceholders(ctx, input, m)
 	}
 	if t, ok := workflow.GetConfigString(ctx, ConfigText); ok && t != "" {
-		return t
+		return workflow.ResolvePlaceholders(ctx, input, t)
 	}
 	trimmed := bytes.TrimSpace(input)
 	if len(trimmed) > 0 && string(trimmed) != "null" {
@@ -184,12 +189,13 @@ func resolveMessage(ctx context.Context, input json.RawMessage) string {
 	return ""
 }
 
-func sendJSONNotification(ctx context.Context, client *http.Client, provider string, body []byte) (json.RawMessage, error) {
+func sendJSONNotification(ctx context.Context, client *http.Client, provider string, input json.RawMessage, body []byte) (json.RawMessage, error) {
 	targetURL, ok := workflow.GetConfigString(ctx, ConfigURL)
 	if !ok || strings.TrimSpace(targetURL) == "" {
 		targetURL, ok = workflow.GetConfigString(ctx, ConfigEndpoint)
 	}
-	if !ok || strings.TrimSpace(targetURL) == "" {
+	targetURL = strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, targetURL))
+	if !ok || targetURL == "" {
 		return nil, fmt.Errorf("notify.%s: missing required config %q", provider, ConfigURL)
 	}
 
@@ -206,7 +212,7 @@ func sendJSONNotification(ctx context.Context, client *http.Client, provider str
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	if headers, err := parseHeaders(ctx); err != nil {
+	if headers, err := parseHeaders(ctx, input); err != nil {
 		return nil, fmt.Errorf("notify.%s: %w", provider, err)
 	} else {
 		for k, v := range headers {
@@ -241,7 +247,7 @@ func sendJSONNotification(ctx context.Context, client *http.Client, provider str
 	return json.Marshal(out)
 }
 
-func parseHeaders(ctx context.Context) (map[string]string, error) {
+func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string, error) {
 	raw, exists := workflow.GetConfig(ctx, ConfigHeaders)
 	if !exists || raw == nil {
 		return nil, nil
@@ -250,15 +256,24 @@ func parseHeaders(ctx context.Context) (map[string]string, error) {
 	switch h := raw.(type) {
 	case map[string]string:
 		for k, v := range h {
-			out[k] = v
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			if rk != "" {
+				out[rk] = workflow.ResolvePlaceholders(ctx, input, v)
+			}
 		}
 	case entity.Json:
 		for k, v := range h {
-			out[k] = fmt.Sprint(v)
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			if rk != "" {
+				out[rk] = workflow.ResolvePlaceholders(ctx, input, fmt.Sprint(v))
+			}
 		}
 	case map[string]any:
 		for k, v := range h {
-			out[k] = fmt.Sprint(v)
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			if rk != "" {
+				out[rk] = workflow.ResolvePlaceholders(ctx, input, fmt.Sprint(v))
+			}
 		}
 	case []string:
 		for _, line := range h {
@@ -266,7 +281,10 @@ func parseHeaders(ctx context.Context) (map[string]string, error) {
 			if !ok {
 				return nil, fmt.Errorf("invalid header %q", line)
 			}
-			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			if rk != "" {
+				out[rk] = strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, v))
+			}
 		}
 	case []any:
 		for _, item := range h {
@@ -275,7 +293,10 @@ func parseHeaders(ctx context.Context) (map[string]string, error) {
 			if !ok {
 				return nil, fmt.Errorf("invalid header %q", line)
 			}
-			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
+			if rk != "" {
+				out[rk] = strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, v))
+			}
 		}
 	default:
 		return nil, fmt.Errorf("unsupported headers type %T", raw)

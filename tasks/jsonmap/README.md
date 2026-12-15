@@ -26,8 +26,8 @@ Inside `mapping`, string values with the following prefixes are dynamically reso
 | --- | --- | --- |
 | `"$"` | Entire parsed step JSON input | `"rawPayload": "$"` |
 | `"$.<dot.path>"` | Field in step JSON input | `"orderId": "$.body.id"` |
-| `"$ctx.<dot.path>"` | Field in workflow runtime `GlobalContext` | `"traceId": "$ctx.traceId"` |
-| `"$cfg.<dot.path>"` | Field in merged workflow/step `Config` | `"env": "$cfg.environment"` |
+| `"ctx.<dot.path>"` (or `"$ctx.<dot.path>"`) | Attribute in shared workflow `Context` | `"traceId": "ctx.traceId"` |
+| `"config.<dot.path>"` (or `"$cfg.<dot.path>"`) | Read-only global `Config` parameter / step `Config` | `"env": "config.environment"` |
 | Any other value | Literal constant (`string`, `int`, `bool`, etc.) | `"source": "workflow"` |
 
 ## Usage Example
@@ -39,9 +39,9 @@ def, err := workflow.NewBuilder("map-order", "Map Order").
 		workflow.WithConfig(jsonmap.ConfigMapping, entity.Json{
 			"orderId": "$.body.id",
 			"total":   "$.body.amount",
-			"traceId": "$ctx.traceId",
+			"traceId": "ctx.traceId",
 			"meta": entity.Json{
-				"env":    "$cfg.environment",
+				"env":    "config.environment",
 				"source": "checkout",
 			},
 		}),

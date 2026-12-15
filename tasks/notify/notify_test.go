@@ -60,6 +60,8 @@ func TestNotifyWebhookSlackAndTeams(t *testing.T) {
 	reg.MustRegister(notify.TaskTeams, notify.NewTeams(client))
 
 	def, err := workflow.NewBuilder("notify-all", "Notify All Channels").
+		Config("slackChannel", "#ops").
+		Context("version", "v1.0").
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddFork("fanout").
 		AddTask("webhook", notify.TaskWebhook,
@@ -69,13 +71,13 @@ func TestNotifyWebhookSlackAndTeams(t *testing.T) {
 		AddTask("slack", notify.TaskSlack,
 			workflow.WithConfig(notify.ConfigURL, "https://hooks.example.com/slack"),
 			workflow.WithConfig(notify.ConfigTitle, "Deploy"),
-			workflow.WithConfig(notify.ConfigMessage, "v1.0 is live"),
-			workflow.WithConfig(notify.ConfigChannel, "#ops"),
+			workflow.WithConfig(notify.ConfigMessage, "{{ctx.version}} is live"),
+			workflow.WithConfig(notify.ConfigChannel, "{{config.slackChannel}}"),
 		).
 		AddTask("teams", notify.TaskTeams,
 			workflow.WithConfig(notify.ConfigURL, "https://hooks.example.com/teams"),
 			workflow.WithConfig(notify.ConfigTitle, "Deploy"),
-			workflow.WithConfig(notify.ConfigMessage, "v1.0 is live"),
+			workflow.WithConfig(notify.ConfigMessage, "{{ctx.version}} is live"),
 			workflow.WithConfig(notify.ConfigThemeColor, "2EB886"),
 		).
 		AddJoin("done").

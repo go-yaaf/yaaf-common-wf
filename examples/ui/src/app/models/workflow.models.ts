@@ -58,6 +58,11 @@ export interface SmtpTaskConfig {
   contentType?: string;
 }
 
+export interface StringTuple {
+  key: string;
+  value: string;
+}
+
 export interface NodePosition {
   x: number;
   y: number;
@@ -98,7 +103,8 @@ export interface WorkflowDefinition {
   version?: string;
   description?: string;
   startStepId: string;
-  config?: Record<string, unknown>;
+  config?: StringTuple[];
+  context?: Record<string, unknown>;
   steps: StepDefinition[];
   transitions?: Transition[];
 }
@@ -190,7 +196,7 @@ export function stepTypeLabel(code: StepTypeCode): string {
 export function triggerTypeLabel(code?: TriggerTypeCode): string {
   switch (code) {
     case TRIGGER_TYPE.ENTITY_CHANGE:
-      return 'On Change';
+      return 'Change';
     case TRIGGER_TYPE.TIME:
       return 'Time';
     case TRIGGER_TYPE.MANUAL:

@@ -22,6 +22,16 @@ func newGlobalContext() *GlobalContext {
 	}
 }
 
+func newGlobalContextFrom(initial entity.Json) *GlobalContext {
+	data := deepCloneJsonMap(initial)
+	if data == nil {
+		data = make(entity.Json)
+	}
+	return &GlobalContext{
+		data: data,
+	}
+}
+
 func withGlobalContext(ctx context.Context, gc *GlobalContext) context.Context {
 	return context.WithValue(ctx, globalCtxKey{}, gc)
 }

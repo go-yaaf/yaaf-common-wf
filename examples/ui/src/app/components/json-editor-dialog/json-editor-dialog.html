@@ -1,0 +1,330 @@
+<p-dialog
+  [visible]="visible()"
+  (visibleChange)="onDialogVisibleChange($event)"
+  [header]="title()"
+  [modal]="true"
+  [draggable]="true"
+  [resizable]="true"
+  [maximizable]="true"
+  appendTo="body"
+  [style]="{ width: '840px', maxWidth: '96vw' }"
+  [contentStyle]="{ padding: '0 18px 14px' }"
+>
+  <div class="json-editor-toolbar">
+    <p-selectbutton
+      [options]="modeOptions"
+      optionLabel="label"
+      optionValue="value"
+      [allowEmpty]="false"
+      size="small"
+      [ngModel]="mode()"
+      (ngModelChange)="onModeChange($event)"
+    />
+
+    <div class="toolbar-actions">
+      @if (mode() === 'tree') {
+        @if (rootNode().type === 'object' || rootNode().type === 'array') {
+          <p-button
+            [label]="rootNode().type === 'array' ? 'Add Item' : 'Add Property'"
+            icon="pi pi-plus"
+            size="small"
+            [outlined]="true"
+            (onClick)="addChild(rootNode())"
+          />
+        }
+        <p-button
+          icon="pi pi-angle-double-down"
+          [text]="true"
+          severity="secondary"
+          size="small"
+          pTooltip="Expand all"
+          tooltipPosition="bottom"
+          (onClick)="expandAll()"
+        />
+        <p-button
+          icon="pi pi-angle-double-right"
+          [text]="true"
+          severity="secondary"
+          size="small"
+          pTooltip="Collapse nested"
+          tooltipPosition="bottom"
+          (onClick)="collapseAll()"
+        />
+      } @else {
+        <p-button
+          label="Format"
+          icon="pi pi-align-left"
+          size="small"
+          severity="secondary"
+          [outlined]="true"
+          (onClick)="formatRawJson()"
+        />
+      }
+      <p-button
+        label="Reset {}"
+        icon="pi pi-refresh"
+        [text]="true"
+        severity="secondary"
+        size="small"
+        (onClick)="resetEmptyObject()"
+      />
+    </div>
+  </div>
+
+  @if (errorMessage(); as err) {
+    <div class="editor-error">
+      <p-message severity="error" icon="pi pi-exclamation-triangle">
+        {{ err }}
+      </p-message>
+    </div>
+  }
+
+  @if (mode() === 'tree') {
+    <div class="json-tree-shell">
+      <div class="json-tree-header">
+        <span>Property / Index</span>
+        <span>Type</span>
+        <span>Value</span>
+        <span class="col-actions">Actions</span>
+      </div>
+
+      <div class="json-tree-viewport">
+        @for (row of visibleRows(); track row.node.uid) {
+          <div class="json-tree-row" [class.row-root]="row.isRoot">
+            <!-- Property Key / Array Index + Tree Indent -->
+            <div class="cell-key" [style.paddingLeft.px]="8 + row.depth * 20">
+              @if ((row.node.type === 'object' || row.node.type === 'array') && !isTemplateExpr(row.node.exprText)) {
+                <button
+                  type="button"
+                  class="expand-btn"
+                  [title]="row.node.expanded ? 'Collapse' : 'Expand'"
+                  (click)="toggleExpand(row.node)"
+                >
+                  <i [class]="row.node.expanded ? 'pi pi-chevron-down' : 'pi pi-chevron-right'"></i>
+                </button>
+              } @else {
+                <span class="expand-spacer"></span>
+              }
+
+              @if (row.isRoot) {
+                <span class="root-badge">root</span>
+              } @else if (row.isArrayItem) {
+                <span class="index-badge">[{{ row.indexInParent }}]</span>
+              } @else {
+                <input
+                  type="text"
+                  pInputText
+                  pSize="small"
+                  class="key-input"
+                  [class.key-invalid]="row.hasKeyIssue"
+                  placeholder="propertyName"
+                  [ngModel]="row.node.key"
+                  (ngModelChange)="onKeyChange(row.node, $event)"
+                />
+              }
+            </div>
+
+            <!-- Type Selector -->
+            <div class="cell-type">
+              <p-select
+                [options]="row.isRoot ? rootTypeOptions() : typeOptions"
+                optionLabel="label"
+                optionValue="value"
+                size="small"
+                [fluid]="true"
+                appendTo="body"
+                [disabled]="row.isRoot && rootObjectOnly()"
+                [ngModel]="row.node.type"
+                (ngModelChange)="onTypeChange(row.node, $event)"
+              />
+            </div>
+
+            <!-- Typed Value Editor (all types support {{...}} template variables) -->
+            <div class="cell-value">
+              @if (row.node.type === 'string') {
+                <input
+                  type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
+                  [class.val-template]="isTemplateExpr(row.node.strVal)"
+                  [placeholder]="'Value or {{ctx.key}}'"
+                  [ngModel]="row.node.strVal"
+                  (ngModelChange)="onStringChange(row.node, $event)"
+                />
+              } @else if (row.node.type === 'number') {
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
+                  class="mono-val-input"
+                  [class.val-template]="isTemplateExpr(row.node.numText)"
+                  [class.key-invalid]="row.hasValueIssue"
+                  [placeholder]="'0 or {{step.amount}}'"
+                  [ngModel]="row.node.numText"
+                  (ngModelChange)="onNumberTextChange(row.node, $event)"
+                />
+              } @else if (row.node.type === 'boolean') {
+                <div class="bool-cell">
+                  <p-toggleswitch
+                    size="small"
+                    [ngModel]="row.node.boolVal"
+                    (ngModelChange)="onBoolToggle(row.node, $event)"
+                  />
+                  <input
+                    type="text"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    class="mono-val-input"
+                    [class.val-template]="isTemplateExpr(row.node.boolText)"
+                    [class.key-invalid]="row.hasValueIssue"
+                    [placeholder]="'true / false or {{ctx.flag}}'"
+                    [ngModel]="row.node.boolText"
+                    (ngModelChange)="onBoolTextChange(row.node, $event)"
+                  />
+                </div>
+              } @else if (row.node.type === 'null') {
+                <input
+                  type="text"
+                  pInputText
+                  pSize="small"
+                  [fluid]="true"
+                  class="mono-val-input"
+                  [class.val-template]="isTemplateExpr(row.node.exprText)"
+                  [class.key-invalid]="row.hasValueIssue"
+                  [placeholder]="'null or {{ctx.value}}'"
+                  [ngModel]="row.node.exprText"
+                  (ngModelChange)="onContainerExprChange(row.node, $event)"
+                />
+              } @else if (row.node.children.length === 0 && !(row.isRoot && rootObjectOnly())) {
+                <div class="container-cell">
+                  <input
+                    type="text"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    class="mono-val-input"
+                    [class.val-template]="isTemplateExpr(row.node.exprText)"
+                    [class.key-invalid]="row.hasValueIssue"
+                    [placeholder]="row.node.type === 'array' ? '[] or {{step.items}}' : '{} or {{ctx.data}}'"
+                    [ngModel]="row.node.exprText"
+                    (ngModelChange)="onContainerExprChange(row.node, $event)"
+                  />
+                  @if (!isTemplateExpr(row.node.exprText)) {
+                    <p-button
+                      [label]="row.node.type === 'array' ? 'Item' : 'Field'"
+                      icon="pi pi-plus"
+                      [text]="true"
+                      size="small"
+                      (onClick)="addChild(row.node)"
+                    />
+                  }
+                </div>
+              } @else {
+                <div class="container-cell">
+                  <span class="container-summary">
+                    {{
+                      row.node.type === 'object'
+                        ? '{ ' + row.node.children.length + (row.node.children.length === 1 ? ' key }' : ' keys }')
+                        : '[ ' + row.node.children.length + (row.node.children.length === 1 ? ' item ]' : ' items ]')
+                    }}
+                  </span>
+                  <p-button
+                    [label]="row.node.type === 'array' ? 'Item' : 'Field'"
+                    icon="pi pi-plus"
+                    [text]="true"
+                    size="small"
+                    (onClick)="addChild(row.node)"
+                  />
+                </div>
+              }
+            </div>
+
+            <!-- Row Actions -->
+            <div class="cell-actions">
+              @if (!row.isRoot && row.parent; as parent) {
+                <p-button
+                  icon="pi pi-arrow-up"
+                  [text]="true"
+                  [rounded]="true"
+                  size="small"
+                  severity="secondary"
+                  pTooltip="Move up"
+                  tooltipPosition="top"
+                  [disabled]="row.indexInParent === 0"
+                  (onClick)="moveChild(parent, row.indexInParent, -1)"
+                />
+                <p-button
+                  icon="pi pi-arrow-down"
+                  [text]="true"
+                  [rounded]="true"
+                  size="small"
+                  severity="secondary"
+                  pTooltip="Move down"
+                  tooltipPosition="top"
+                  [disabled]="row.indexInParent >= row.siblingCount - 1"
+                  (onClick)="moveChild(parent, row.indexInParent, 1)"
+                />
+                <p-button
+                  icon="pi pi-copy"
+                  [text]="true"
+                  [rounded]="true"
+                  size="small"
+                  severity="secondary"
+                  pTooltip="Duplicate"
+                  tooltipPosition="top"
+                  (onClick)="duplicateChild(parent, row.indexInParent)"
+                />
+                <p-button
+                  icon="pi pi-trash"
+                  [text]="true"
+                  [rounded]="true"
+                  size="small"
+                  severity="danger"
+                  pTooltip="Delete"
+                  tooltipPosition="top"
+                  (onClick)="removeChild(parent, row.indexInParent)"
+                />
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+
+    <div class="editor-hint">
+      Tip: All field types (String, Number, Boolean, Array, Object, Null) accept template variables such as
+      <code>{{ '{{key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>,
+      <code>{{ '{{step.key}}' }}</code>, and <code>{{ '{{config.key}}' }}</code>.
+    </div>
+  } @else {
+    <textarea
+      pTextarea
+      [fluid]="true"
+      rows="16"
+      class="raw-json-area"
+      [ngModel]="rawText()"
+      (ngModelChange)="onRawTextChange($event)"
+    ></textarea>
+  }
+
+  <ng-template #footer>
+    <p-button
+      label="Cancel"
+      severity="secondary"
+      [outlined]="true"
+      size="small"
+      (onClick)="onCancel()"
+    />
+    <p-button
+      label="Apply"
+      icon="pi pi-check"
+      severity="primary"
+      size="small"
+      (onClick)="onApply()"
+    />
+  </ng-template>
+</p-dialog>

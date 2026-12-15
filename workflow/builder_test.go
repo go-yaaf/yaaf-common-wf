@@ -17,7 +17,8 @@ func TestBuilderAndJSONRoundTrip(t *testing.T) {
 		Version("1.0").
 		Description("Processes orders with conditional review and parallel fulfillment").
 		Config("dbUrl", "postgres://localhost:5432/orders").
-		Config("maxRetries", float64(3)).
+		Config("maxRetries", "3").
+		Context("env", "staging").
 		AddInitial("start", model.TriggerTypeCodes.MANUAL).
 		AddTask("validate", "order.validate", workflow.WithStepName("Validate Order"), workflow.WithConfig("strict", true)).
 		AddTask("review", "order.review").
@@ -222,6 +223,39 @@ func TestDefinitionValidationErrors(t *testing.T) {
 					{From: "b2", To: "join"},
 					{From: "join", To: "end"},
 				},
+			},
+		},
+		{
+			name: "empty global config key",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-empty-cfg"},
+				Name:         "Empty Config Key",
+				StartStepId:  "start",
+				Config: []entity.Tuple[string, string]{
+					{Key: "   ", Value: "val"},
+				},
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{{From: "start", To: "end"}},
+			},
+		},
+		{
+			name: "duplicate global config key",
+			def: &model.WorkflowDefinition{
+				BaseEntityEx: entity.BaseEntityEx{Id: "wf-dup-cfg"},
+				Name:         "Duplicate Config Key",
+				StartStepId:  "start",
+				Config: []entity.Tuple[string, string]{
+					{Key: "env", Value: "prod"},
+					{Key: "env", Value: "staging"},
+				},
+				Steps: []model.StepDefinition{
+					{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+					{Id: "end", Type: model.StepTypeCodes.FINAL},
+				},
+				Transitions: []model.Transition{{From: "start", To: "end"}},
 			},
 		},
 	}

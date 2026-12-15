@@ -77,6 +77,23 @@ func TestServerWorkflowCRUDAndRun(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
 	assert.Equal(t, 2, listResp.Total)
 
+	// Verify sample-order has Config tuples and initial Context
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/workflows/sample-order", "")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	var defResp yaafrest.EntityResponse[*model.WorkflowDefinition]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &defResp))
+	require.NotNil(t, defResp.Entity)
+	assert.NotEmpty(t, defResp.Entity.Config)
+	assert.Equal(t, "US-EAST-1", func() string {
+		for _, t := range defResp.Entity.Config {
+			if t.Key == "warehouse" {
+				return t.Value
+			}
+		}
+		return ""
+	}())
+	assert.Equal(t, "demo", defResp.Entity.Context["environment"])
+
 	// 2. Run seeded sample-order workflow synchronously
 	rec = doRequest(t, h, http.MethodPost, "/api/v1/workflows/sample-order/run", `{"orderId":"ORD-55","amount":120}`)
 	assert.Equal(t, http.StatusOK, rec.Code)

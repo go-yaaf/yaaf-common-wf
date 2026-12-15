@@ -23,8 +23,8 @@ type StepDefinition struct {
 	RetryDelayMs int64           `json:"retryDelayMs,omitempty"` // Optional delay in milliseconds between retry attempts
 	HttpConfig   *HttpTaskConfig `json:"httpConfig,omitempty"`   // Typed configuration for HTTP task steps
 	SmtpConfig   *SmtpTaskConfig `json:"smtpConfig,omitempty"`   // Typed configuration for SMTP task steps
-	Config       Json            `json:"config,omitempty"`       // Step-level configuration variables (overrides workflow-level variables of the same key)
-	SetContext   Json            `json:"setContext,omitempty"`   // Variables written to the global runtime context after step success ("$.path" extracts from step output; other values are stored literally)
+	Config       Json            `json:"config,omitempty"`       // Step-level configuration variables (overrides workflow-level config.XXX parameters of the same key)
+	SetContext   Json            `json:"setContext,omitempty"`   // Variables written to the shared workflow context (ctx.XXX) after step success ("$.path" extracts from step output; other values are stored literally)
 }
 
 // endregion

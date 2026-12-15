@@ -187,6 +187,14 @@ func (s *Store) SaveDefinition(_ context.Context, def *model.WorkflowDefinition)
 		return err
 	}
 	cp := *def
+	cp.Config = append([]entity.Tuple[string, string](nil), def.Config...)
+	if def.Context != nil {
+		cpCtx := make(entity.Json, len(def.Context))
+		for k, v := range def.Context {
+			cpCtx[k] = v
+		}
+		cp.Context = cpCtx
+	}
 	if cp.CreatedOn == 0 {
 		cp.CreatedOn = entity.Now()
 	}

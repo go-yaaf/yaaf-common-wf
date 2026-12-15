@@ -36,10 +36,10 @@ Configure the SMTP task using `model.SmtpTaskConfig` on `StepDefinition.SmtpConf
 ### Runtime Placeholders
 
 All string fields (`Host`, `User`, `Password`, `From`, `To`, `Cc`, `Bcc`, `Subject`, `Body`, `ContentType`) support `{{...}}` placeholders:
-- `{{ctx.path}}` — workflow `GlobalContext`
-- `{{cfg.path}}` — merged static workflow/step `Config`
+- `{{ctx.path}}` — shared mutable workflow `Context`
+- `{{config.path}}` — read-only workflow `Config` parameters (`[]Tuple[string, string]`) / step `Config` (alias: `{{cfg.path}}`)
 - `{{step.path}}` / `{{input.path}}` / `{{$.path}}` — step JSON input
-- `{{path}}` — auto-lookup: step input → `GlobalContext` → static `Config`
+- `{{path}}` — auto-lookup: step input → `Context` → `Config`
 
 ### Legacy Generic `Config` Fallback
 
@@ -64,7 +64,7 @@ def, err := workflow.NewBuilder("notify-email", "Email Notification").
 	AddInitial("start", model.TriggerTypeCodes.MANUAL).
 	AddTask("send-email", smtptask.TaskName,
 		workflow.WithSmtpConfig(model.SmtpTaskConfig{
-			Host:        "{{cfg.smtpHost}}",
+			Host:        "{{config.smtpHost}}",
 			Port:        587,
 			User:        "mailer",
 			Password:    "{{ctx.smtpPassword}}",

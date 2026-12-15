@@ -17,6 +17,23 @@ import {
   IPoint,
   PointExtensions,
 } from '@foblex/flow';
+import { MenuItem, MessageService } from 'primeng/api';
+import { ButtonModule } from 'primeng/button';
+import { CheckboxModule } from 'primeng/checkbox';
+import { DividerModule } from 'primeng/divider';
+import { DrawerModule } from 'primeng/drawer';
+import { InputNumberModule } from 'primeng/inputnumber';
+import { InputTextModule } from 'primeng/inputtext';
+import { MenuModule } from 'primeng/menu';
+import { MessageModule } from 'primeng/message';
+import { PasswordModule } from 'primeng/password';
+import { SelectModule } from 'primeng/select';
+import { SelectButtonModule } from 'primeng/selectbutton';
+import { TableModule } from 'primeng/table';
+import { TagModule } from 'primeng/tag';
+import { TextareaModule } from 'primeng/textarea';
+import { ToastModule } from 'primeng/toast';
+import { TooltipModule } from 'primeng/tooltip';
 
 import {
   HttpTaskConfig,
@@ -28,6 +45,7 @@ import {
   SmtpTaskConfig,
   StepDefinition,
   StepTypeCode,
+  StringTuple,
   TRIGGER_TYPE,
   Transition,
   TriggerTypeCode,
@@ -39,6 +57,9 @@ import {
   stepTypeLabel,
   triggerTypeLabel,
 } from './models/workflow.models';
+import { JsonEditorDialogComponent } from './components/json-editor-dialog/json-editor-dialog';
+import { TemplateGalleryDialogComponent } from './components/template-gallery-dialog/template-gallery-dialog';
+import { WorkflowTemplate } from './data/workflow-templates';
 import { WorkflowApiService } from './services/workflow-api.service';
 
 export interface DesignerNode {
@@ -54,13 +75,45 @@ export interface DesignerEdge {
 
 @Component({
   selector: 'app-root',
-  imports: [FFlowModule, FormsModule],
+  imports: [
+    FFlowModule,
+    FormsModule,
+    ButtonModule,
+    CheckboxModule,
+    DividerModule,
+    DrawerModule,
+    InputNumberModule,
+    InputTextModule,
+    MenuModule,
+    MessageModule,
+    PasswordModule,
+    SelectModule,
+    SelectButtonModule,
+    TableModule,
+    TagModule,
+    TextareaModule,
+    ToastModule,
+    TooltipModule,
+    JsonEditorDialogComponent,
+    TemplateGalleryDialogComponent,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App implements OnInit {
+  private static readonly TASK_ORDER: readonly string[] = [
+    'http.request',
+    'smtp.send',
+    'json.map',
+    'template.render',
+    'notify.slack',
+    'notify.teams',
+    'notify.webhook',
+  ];
+
   private readonly api = inject(WorkflowApiService);
+  private readonly messageService = inject(MessageService);
   protected readonly canvas = viewChild(FCanvasComponent);
 
   protected readonly STEP_TYPE = STEP_TYPE;
@@ -83,7 +136,7 @@ export class App implements OnInit {
         badge: 'START',
       },
       {
-        label: 'On Change',
+        label: 'Change',
         type: STEP_TYPE.INITIAL,
         trigger: TRIGGER_TYPE.ENTITY_CHANGE,
         category: 'lifecycle',
@@ -102,15 +155,15 @@ export class App implements OnInit {
       { label: 'Fork', type: STEP_TYPE.FORK, category: 'control', badge: 'FORK' },
       { label: 'Join', type: STEP_TYPE.JOIN, category: 'control', badge: 'JOIN' },
     ];
-    const taskItems: PaletteItem[] = this.availableTasks()
-      .filter((name) => !name.startsWith('demo.'))
-      .map((name) => ({
-        label: this.taskDisplayLabel(name),
-        type: STEP_TYPE.TASK,
-        task: name,
-        category: 'builtin',
-        badge: 'TASK',
-      }));
+    const taskItems: PaletteItem[] = this.sortTaskNames(
+      this.availableTasks().filter((name) => !name.startsWith('demo.')),
+    ).map((name) => ({
+      label: this.taskDisplayLabel(name),
+      type: STEP_TYPE.TASK,
+      task: name,
+      category: 'builtin',
+      badge: 'TASK',
+    }));
     return [...lifecycle, ...controls, ...taskItems];
   });
 
@@ -167,19 +220,73 @@ export class App implements OnInit {
     return this.edges()[idx] ?? null;
   });
 
-  // Raw JSON editor strings for inspector
-  protected readonly wfConfigText = signal<string>('{}');
+  // Workflow config tuples, workflow context & inspector JSON strings
+  protected readonly wfConfigRows = signal<StringTuple[]>([]);
+  protected readonly wfContextText = signal<string>('{}');
   protected readonly stepConfigText = signal<string>('{}');
   protected readonly stepSetContextText = signal<string>('{}');
   protected readonly httpHeaderRows = signal<{ key: string; value: string }[]>([]);
   protected readonly httpVerbs: HttpVerb[] = ['GET', 'POST', 'PUT', 'DELETE'];
+  protected readonly httpVerbOptions = this.httpVerbs.map((v) => ({ label: v, value: v }));
   protected readonly smtpToText = signal<string>('');
   protected readonly smtpCcText = signal<string>('');
   protected readonly smtpBccText = signal<string>('');
   protected readonly smtpContentTypes: string[] = ['text/plain', 'text/html'];
 
-  // Toast / status banner
-  protected readonly toast = signal<{ kind: 'ok' | 'err' | 'info'; message: string } | null>(null);
+  // PrimeNG Select / SelectButton options
+  protected readonly triggerOptions = [
+    { label: 'Start (Manual)', value: TRIGGER_TYPE.MANUAL },
+    { label: 'Change (Entity)', value: TRIGGER_TYPE.ENTITY_CHANGE },
+    { label: 'Time (Schedule)', value: TRIGGER_TYPE.TIME },
+  ];
+  protected readonly scheduleModeOptions = [
+    { label: 'Cron', value: 'cron' },
+    { label: 'Interval', value: 'interval' },
+  ];
+  protected readonly joinModeOptions = [
+    { label: 'ALL (Wait All)', value: 'ALL' },
+    { label: 'ANY (First Ready)', value: 'ANY' },
+  ];
+  protected readonly workflowSelectOptions = computed(() => {
+    const saved = this.workflows().map((wf) => ({ id: wf.id, label: wf.name }));
+    if (this.isNewWorkflow()) {
+      const cur = this.workflow();
+      return [{ id: cur.id, label: `${cur.name} (draft)` }, ...saved];
+    }
+    return saved;
+  });
+  protected readonly taskSelectOptions = computed(() =>
+    this.sortTaskNames(this.availableTasks().filter((name) => !name.startsWith('demo.'))).map((t) => ({
+      label: this.taskDisplayLabel(t),
+      value: t,
+    })),
+  );
+  protected readonly startStepOptions = computed(() =>
+    this.workflow().steps.map((s) => ({ label: s.name || s.id, value: s.id })),
+  );
+
+  // Template gallery dialog & New dropdown menu state
+  protected readonly templateDialogVisible = signal<boolean>(false);
+  protected readonly newMenuItems: MenuItem[] = [
+    {
+      label: 'Blank Workflow',
+      icon: 'pi pi-file',
+      command: () => this.newWorkflow(),
+    },
+    {
+      label: 'From a Template',
+      icon: 'pi pi-th-large',
+      command: () => this.openTemplateGallery(),
+    },
+  ];
+
+  // Advanced JSON editor dialog state
+  protected readonly jsonDialogVisible = signal<boolean>(false);
+  protected readonly jsonDialogTitle = signal<string>('JSON Editor');
+  protected readonly jsonDialogValue = signal<string>('{}');
+  protected readonly jsonDialogRootObjectOnly = signal<boolean>(false);
+  protected readonly jsonDialogAllowUnquoted = signal<boolean>(false);
+  private jsonDialogSaveHandler: ((formatted: string) => void) | null = null;
 
   // Run & Monitor drawer state
   protected readonly runDrawerOpen = signal<boolean>(false);
@@ -238,6 +345,18 @@ export class App implements OnInit {
     this.showToast('info', 'Created new draft workflow. Drag steps from the left palette.');
   }
 
+  protected openTemplateGallery(): void {
+    this.templateDialogVisible.set(true);
+  }
+
+  protected onSelectTemplate(tpl: WorkflowTemplate): void {
+    const draft = structuredClone(tpl.definition);
+    draft.id = `${tpl.id.replace(/^tpl-/, '')}-${Date.now().toString(36).slice(-4)}`;
+    this.loadWorkflowIntoCanvas(draft, true);
+    this.runInputText.set(tpl.sampleRunInput);
+    this.showToast('info', `Loaded template "${tpl.name}". Configure its variables in Workflow Settings.`);
+  }
+
   private loadWorkflowIntoCanvas(def: WorkflowDefinition, isNew: boolean): void {
     const copy: WorkflowDefinition = structuredClone(def);
     copy.steps = copy.steps ?? [];
@@ -256,7 +375,8 @@ export class App implements OnInit {
     this.selectedStepId.set(null);
     this.selectedEdgeIndex.set(null);
     this.lastInstance.set(null);
-    this.wfConfigText.set(JSON.stringify(copy.config ?? {}, null, 2));
+    this.wfConfigRows.set((copy.config ?? []).map((t) => ({ key: t.key, value: t.value })));
+    this.wfContextText.set(JSON.stringify(copy.context ?? {}, null, 2));
 
     if (copy.id === 'sample-math') {
       this.runInputText.set('{"value": 7}');
@@ -597,11 +717,42 @@ export class App implements OnInit {
     this.workflow.update((wf) => ({ ...wf, [key]: value }));
   }
 
-  protected applyWorkflowConfig(raw: string): void {
-    this.wfConfigText.set(raw);
+  protected addWorkflowConfigRow(): void {
+    this.wfConfigRows.update((rows) => [...rows, { key: '', value: '' }]);
+  }
+
+  protected updateWorkflowConfigRow(index: number, field: 'key' | 'value', val: string): void {
+    const nextRows = this.wfConfigRows().map((row, i) =>
+      i === index ? { ...row, [field]: val } : row,
+    );
+    this.wfConfigRows.set(nextRows);
+    this.syncWorkflowConfig(nextRows);
+  }
+
+  protected removeWorkflowConfigRow(index: number): void {
+    const nextRows = this.wfConfigRows().filter((_, i) => i !== index);
+    this.wfConfigRows.set(nextRows);
+    this.syncWorkflowConfig(nextRows);
+  }
+
+  private syncWorkflowConfig(rows: StringTuple[]): void {
+    const tuples: StringTuple[] = [];
+    for (const r of rows) {
+      const k = r.key.trim();
+      if (k) {
+        tuples.push({ key: k, value: r.value });
+      }
+    }
+    this.workflow.update((wf) => ({ ...wf, config: tuples }));
+  }
+
+  protected applyWorkflowContext(raw: string): void {
+    this.wfContextText.set(raw);
     try {
       const parsed = raw.trim() ? JSON.parse(raw) : {};
-      this.workflow.update((wf) => ({ ...wf, config: parsed }));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        this.workflow.update((wf) => ({ ...wf, context: parsed }));
+      }
     } catch {
       // Wait for user to finish typing valid JSON
     }
@@ -634,6 +785,80 @@ export class App implements OnInit {
     } catch {
       // Wait for valid JSON
     }
+  }
+
+  protected openJsonEditor(
+    title: string,
+    currentText: string,
+    rootObjectOnly: boolean,
+    onSave: (formatted: string) => void,
+    allowUnquotedTemplates = false,
+  ): void {
+    this.jsonDialogTitle.set(title);
+    this.jsonDialogValue.set(currentText);
+    this.jsonDialogRootObjectOnly.set(rootObjectOnly);
+    this.jsonDialogAllowUnquoted.set(allowUnquotedTemplates);
+    this.jsonDialogSaveHandler = onSave;
+    this.jsonDialogVisible.set(true);
+  }
+
+  protected onJsonEditorSave(formatted: string): void {
+    this.jsonDialogSaveHandler?.(formatted);
+  }
+
+  protected openSampleInputEditor(step: StepDefinition): void {
+    this.openJsonEditor(
+      `Default Input Payload — ${step.id}`,
+      this.getStepCfgString(step, 'sampleInput', '{}'),
+      false,
+      (val) => this.updateStepConfigField('sampleInput', val),
+    );
+  }
+
+  protected openHttpBodyEditor(step: StepDefinition): void {
+    this.openJsonEditor(
+      `HTTP Request Body — ${step.id}`,
+      step.httpConfig?.body ?? '{}',
+      false,
+      (val) => this.updateHttpConfig({ body: val }),
+      true,
+    );
+  }
+
+  protected openStepConfigEditor(step: StepDefinition): void {
+    this.openJsonEditor(
+      `Step Config — ${step.id}`,
+      this.stepConfigText(),
+      true,
+      (val) => this.applyStepConfig(val),
+    );
+  }
+
+  protected openSetContextEditor(step: StepDefinition): void {
+    this.openJsonEditor(
+      `Set Global Context — ${step.id}`,
+      this.stepSetContextText(),
+      true,
+      (val) => this.applyStepSetContext(val),
+    );
+  }
+
+  protected openWorkflowContextEditor(): void {
+    this.openJsonEditor(
+      'Workflow Global Context (ctx.XXX)',
+      this.wfContextText(),
+      true,
+      (val) => this.applyWorkflowContext(val),
+    );
+  }
+
+  protected openRunInputEditor(): void {
+    this.openJsonEditor(
+      'Workflow Run Input JSON',
+      this.runInputText(),
+      false,
+      (val) => this.runInputText.set(val),
+    );
   }
 
   protected setAsStartStep(stepId: string): void {
@@ -718,6 +943,17 @@ export class App implements OnInit {
     }
   }
 
+  private sortTaskNames(names: string[]): string[] {
+    return [...names].sort((a, b) => {
+      const ia = App.TASK_ORDER.indexOf(a);
+      const ib = App.TASK_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+  }
+
   protected taskCategoryClass(taskName?: string): string {
     switch (taskName) {
       case 'http.request':
@@ -728,6 +964,12 @@ export class App implements OnInit {
         return 'cat-map';
       case 'template.render':
         return 'cat-template';
+      case 'notify.slack':
+        return 'cat-slack';
+      case 'notify.teams':
+        return 'cat-teams';
+      case 'notify.webhook':
+        return 'cat-notify';
       default:
         if (taskName?.startsWith('notify.')) return 'cat-notify';
         return 'cat-custom';
@@ -894,6 +1136,23 @@ export class App implements OnInit {
     return '';
   }
 
+  protected statusSeverity(
+    status: WorkflowStatusCode,
+  ): 'success' | 'danger' | 'info' | 'warn' | 'secondary' {
+    switch (status) {
+      case WORKFLOW_STATUS.COMPLETED:
+        return 'success';
+      case WORKFLOW_STATUS.FAILED:
+        return 'danger';
+      case WORKFLOW_STATUS.RUNNING:
+        return 'info';
+      case WORKFLOW_STATUS.CANCELED:
+        return 'warn';
+      default:
+        return 'secondary';
+    }
+  }
+
   // endregion
 
   private buildPayloadForSave(): WorkflowDefinition {
@@ -909,7 +1168,8 @@ export class App implements OnInit {
       version: '1.0',
       description: '',
       startStepId: '',
-      config: {},
+      config: [],
+      context: {},
       steps: [],
       transitions: [],
     };
@@ -974,6 +1234,11 @@ export class App implements OnInit {
   }
 
   private showToast(kind: 'ok' | 'err' | 'info', message: string): void {
-    this.toast.set({ kind, message });
+    this.messageService.add({
+      severity: kind === 'ok' ? 'success' : kind === 'err' ? 'error' : 'info',
+      summary: kind === 'ok' ? 'Success' : kind === 'err' ? 'Error' : 'Info',
+      detail: message,
+      life: 3500,
+    });
   }
 }

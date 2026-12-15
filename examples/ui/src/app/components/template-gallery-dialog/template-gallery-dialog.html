@@ -1,0 +1,146 @@
+<p-dialog
+  [visible]="visible()"
+  (visibleChange)="onDialogVisibleChange($event)"
+  header="New Workflow from Template"
+  [modal]="true"
+  [draggable]="true"
+  [resizable]="false"
+  [maximizable]="true"
+  appendTo="body"
+  [style]="{ width: '940px', maxWidth: '96vw' }"
+  [contentStyle]="{ padding: '0 20px 16px' }"
+>
+  <div class="gallery-toolbar">
+    <input
+      type="text"
+      pInputText
+      pSize="small"
+      placeholder="Search templates, third-party apps, or variables..."
+      class="gallery-search"
+      [ngModel]="searchQuery()"
+      (ngModelChange)="searchQuery.set($event)"
+    />
+
+    <div class="gallery-controls">
+      <p-select
+        [options]="categoryOptions()"
+        optionLabel="label"
+        optionValue="value"
+        size="small"
+        appendTo="body"
+        [ngModel]="selectedCategory()"
+        (ngModelChange)="selectedCategory.set($event)"
+        [style]="{ minWidth: '190px' }"
+      />
+
+      <p-selectbutton
+        [options]="layoutOptions"
+        optionLabel="label"
+        optionValue="value"
+        [allowEmpty]="false"
+        size="small"
+        [ngModel]="layout()"
+        (ngModelChange)="layout.set($event)"
+      />
+    </div>
+  </div>
+
+  <div class="gallery-scroll">
+    <p-dataview
+      [value]="filteredTemplates()"
+      [layout]="layout()"
+      emptyMessage="No integration templates match your search."
+    >
+      <ng-template #grid let-items>
+        <div class="tpl-grid">
+          @for (tpl of items; track tpl.id) {
+            <article class="tpl-card">
+              <div class="tpl-card-head">
+                <p-tag [value]="tpl.category" severity="info" />
+                <span class="tpl-meta">
+                  {{ triggerLabel(tpl) }} &bull; {{ tpl.definition.steps.length }} steps
+                </span>
+              </div>
+
+              <h3 class="tpl-title">{{ tpl.name }}</h3>
+              <p class="tpl-summary">{{ tpl.summary }}</p>
+
+              <div class="tpl-section">
+                <div class="tpl-section-label">Integrations</div>
+                <div class="tpl-badges">
+                  @for (app of tpl.integrations; track app) {
+                    <span class="tpl-app-chip">{{ app }}</span>
+                  }
+                </div>
+              </div>
+
+              <div class="tpl-section">
+                <div class="tpl-section-label">Variables (config.XXX)</div>
+                <div class="tpl-vars">
+                  @for (v of tpl.definition.config ?? []; track v.key) {
+                    <code class="tpl-var-chip">config.{{ v.key }}</code>
+                  }
+                </div>
+              </div>
+
+              <div class="tpl-card-foot">
+                <p-button
+                  label="Use Template"
+                  icon="pi pi-check"
+                  size="small"
+                  (onClick)="onUseTemplate(tpl)"
+                />
+              </div>
+            </article>
+          }
+        </div>
+      </ng-template>
+
+      <ng-template #list let-items>
+        <div class="tpl-list">
+          @for (tpl of items; track tpl.id) {
+            <article class="tpl-list-row">
+              <div class="tpl-list-main">
+                <div class="tpl-list-title-row">
+                  <h3 class="tpl-title">{{ tpl.name }}</h3>
+                  <p-tag [value]="tpl.category" severity="info" />
+                </div>
+                <p class="tpl-summary">{{ tpl.summary }}</p>
+                <div class="tpl-list-chips">
+                  @for (app of tpl.integrations; track app) {
+                    <span class="tpl-app-chip">{{ app }}</span>
+                  }
+                  @for (v of tpl.definition.config ?? []; track v.key) {
+                    <code class="tpl-var-chip">config.{{ v.key }}</code>
+                  }
+                </div>
+              </div>
+
+              <div class="tpl-list-side">
+                <span class="tpl-meta">
+                  {{ triggerLabel(tpl) }} &bull; {{ tpl.definition.steps.length }} steps
+                </span>
+                <p-button
+                  label="Use Template"
+                  icon="pi pi-check"
+                  size="small"
+                  (onClick)="onUseTemplate(tpl)"
+                />
+              </div>
+            </article>
+          }
+        </div>
+      </ng-template>
+    </p-dataview>
+  </div>
+
+  <ng-template #footer>
+    <p-button
+      label="Close"
+      severity="secondary"
+      [outlined]="true"
+      size="small"
+      (onClick)="onClose()"
+    />
+  </ng-template>
+</p-dialog>

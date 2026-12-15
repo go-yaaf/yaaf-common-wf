@@ -16,7 +16,7 @@ const TaskName = "json.map"
 
 // Configuration keys for the JSON Mapper task.
 const (
-	ConfigMapping         = "mapping"         // Output schema map (required). Supports "$.path", "$ctx.key", "$cfg.key", nested maps, and literals.
+	ConfigMapping         = "mapping"         // Output schema map (required). Supports "$.path", "ctx.key", "config.key", nested maps, and literals.
 	ConfigIncludeUnmapped = "includeUnmapped" // If true, start from top-level input fields and overlay mapped fields (default: false).
 )
 
@@ -52,7 +52,7 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 	cfg := workflow.ConfigFromContext(ctx)
 
 	for k, expr := range mapping {
-		out[k] = resolveValue(expr, parsedInput, globalCtx, cfg)
+		out[k] = resolveValue(ctx, input, expr, parsedInput, globalCtx, cfg)
 	}
 
 	encoded, err := json.Marshal(out)
@@ -62,7 +62,7 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 	return encoded, nil
 }
 
-func resolveValue(expr any, input any, globalCtx entity.Json, cfg entity.Json) any {
+func resolveValue(ctx context.Context, rawInput json.RawMessage, expr any, input any, globalCtx entity.Json, cfg entity.Json) any {
 	switch v := expr.(type) {
 	case string:
 		trimmed := strings.TrimSpace(v)
@@ -72,31 +72,48 @@ func resolveValue(expr any, input any, globalCtx entity.Json, cfg entity.Json) a
 		case strings.HasPrefix(trimmed, "$."):
 			val, _ := lookupPath(input, trimmed[2:])
 			return val
+		case strings.HasPrefix(trimmed, "step."):
+			val, _ := lookupPath(input, trimmed[5:])
+			return val
+		case strings.HasPrefix(trimmed, "input."):
+			val, _ := lookupPath(input, trimmed[6:])
+			return val
+		case strings.HasPrefix(trimmed, "ctx."):
+			val, _ := lookupMapOrDotPath(map[string]any(globalCtx), trimmed[4:])
+			return val
 		case strings.HasPrefix(trimmed, "$ctx."):
-			val, _ := lookupPath(map[string]any(globalCtx), trimmed[5:])
+			val, _ := lookupMapOrDotPath(map[string]any(globalCtx), trimmed[5:])
+			return val
+		case strings.HasPrefix(trimmed, "config."):
+			val, _ := lookupMapOrDotPath(map[string]any(cfg), trimmed[7:])
+			return val
+		case strings.HasPrefix(trimmed, "$config."):
+			val, _ := lookupMapOrDotPath(map[string]any(cfg), trimmed[8:])
 			return val
 		case strings.HasPrefix(trimmed, "$cfg."):
-			val, _ := lookupPath(map[string]any(cfg), trimmed[5:])
+			val, _ := lookupMapOrDotPath(map[string]any(cfg), trimmed[5:])
 			return val
+		case strings.Contains(v, "{{"):
+			return workflow.ResolveValuePlaceholders(ctx, rawInput, v)
 		default:
 			return v
 		}
 	case entity.Json:
 		nested := make(map[string]any, len(v))
 		for nk, nv := range v {
-			nested[nk] = resolveValue(nv, input, globalCtx, cfg)
+			nested[nk] = resolveValue(ctx, rawInput, nv, input, globalCtx, cfg)
 		}
 		return nested
 	case map[string]any:
 		nested := make(map[string]any, len(v))
 		for nk, nv := range v {
-			nested[nk] = resolveValue(nv, input, globalCtx, cfg)
+			nested[nk] = resolveValue(ctx, rawInput, nv, input, globalCtx, cfg)
 		}
 		return nested
 	case []any:
 		arr := make([]any, len(v))
 		for i, item := range v {
-			arr[i] = resolveValue(item, input, globalCtx, cfg)
+			arr[i] = resolveValue(ctx, rawInput, item, input, globalCtx, cfg)
 		}
 		return arr
 	default:
@@ -113,6 +130,16 @@ func toMap(raw any) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("expected map[string]any or entity.Json, got %T", raw)
 	}
+}
+
+func lookupMapOrDotPath(m map[string]any, key string) (any, bool) {
+	if m == nil {
+		return nil, false
+	}
+	if v, ok := m[key]; ok {
+		return v, true
+	}
+	return lookupPath(m, key)
 }
 
 func lookupPath(data any, path string) (any, bool) {

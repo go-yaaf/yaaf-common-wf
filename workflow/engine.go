@@ -185,7 +185,7 @@ func (e *Engine) unregisterActive(id string) {
 
 // workflowGraph is the compiled lookup view of a WorkflowDefinition's steps, transitions, and global config.
 type workflowGraph struct {
-	config       entity.Json
+	config       map[string]string
 	steps        map[string]model.StepDefinition
 	outgoing     map[string][]model.Transition
 	incoming     map[string][]model.Transition
@@ -194,7 +194,7 @@ type workflowGraph struct {
 
 func compileGraph(def *model.WorkflowDefinition) *workflowGraph {
 	g := &workflowGraph{
-		config:       def.Config,
+		config:       tuplesToConfigMap(def.Config),
 		steps:        make(map[string]model.StepDefinition, len(def.Steps)),
 		outgoing:     make(map[string][]model.Transition, len(def.Steps)),
 		incoming:     make(map[string][]model.Transition, len(def.Steps)),
@@ -330,10 +330,11 @@ type runState struct {
 }
 
 func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, inst *model.WorkflowInstance) error {
-	gc := newGlobalContext()
+	gc := newGlobalContextFrom(def.Context)
 	state := &runState{inst: inst, globalCtx: gc}
 	graph := compileGraph(def)
-	execCtx := withGlobalContext(ctx, gc)
+	execCtx := withStepConfig(withGlobalContext(ctx, gc), graph.config, nil)
+	inst.Context = gc.Snapshot()
 
 	logger.Info("workflow started: instance=%s workflow=%s version=%s start=%s",
 		inst.Id, def.Id, def.Version, def.StartStepId)
@@ -416,7 +417,8 @@ func (e *Engine) runFrom(
 				Input:     cloneRawJSON(curInput),
 				StartedOn: now,
 			})
-			applySetContext(state.globalCtx, step.SetContext, curInput)
+			stepCtx := withStepConfig(ctx, graph.config, step.Config)
+			applySetContext(stepCtx, state.globalCtx, step.SetContext, curInput)
 			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
 
 			lastStepID = curID
@@ -436,7 +438,8 @@ func (e *Engine) runFrom(
 				Input:     cloneRawJSON(curInput),
 				StartedOn: now,
 			})
-			applySetContext(state.globalCtx, step.SetContext, curInput)
+			stepCtx := withStepConfig(ctx, graph.config, step.Config)
+			applySetContext(stepCtx, state.globalCtx, step.SetContext, curInput)
 			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
 			return curInput, curID, false, nil
 
@@ -485,7 +488,8 @@ func (e *Engine) runFrom(
 				e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.FAILED, nil, err.Error(), 0, entity.Now())
 				return nil, curID, false, err
 			}
-			applySetContext(state.globalCtx, step.SetContext, curInput)
+			stepCtx := withStepConfig(ctx, graph.config, step.Config)
+			applySetContext(stepCtx, state.globalCtx, step.SetContext, curInput)
 			e.recordStepFinish(ctx, state, idx, model.WorkflowStatusCodes.COMPLETED, curInput, "", 0, entity.Now())
 
 			lastStepID = curID
@@ -632,7 +636,7 @@ func (e *Engine) runTaskStep(
 		logger.Error("step failed: instance=%s step=%s task=%s branch=%s retries=%d error=%s",
 			state.inst.Id, step.Id, step.Task, branch, retryCount, errMsg)
 	} else {
-		applySetContext(state.globalCtx, step.SetContext, output)
+		applySetContext(ctx, state.globalCtx, step.SetContext, output)
 		logger.Info("step completed: instance=%s step=%s task=%s branch=%s retries=%d duration_ms=%d",
 			state.inst.Id, step.Id, step.Task, branch, retryCount, int64(finished-started))
 	}
@@ -798,7 +802,8 @@ func (e *Engine) runForkStep(
 		return nil, "", joinID, fmt.Errorf("fork step %q join marshal: %w", step.Id, err)
 	}
 
-	applySetContext(state.globalCtx, step.SetContext, joinedJSON)
+	forkStepCtx := withStepConfig(ctx, graph.config, step.Config)
+	applySetContext(forkStepCtx, state.globalCtx, step.SetContext, joinedJSON)
 	e.recordStepFinish(ctx, state, forkIdx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", 0, finished)
 
 	if joinID == "" {
@@ -817,7 +822,8 @@ func (e *Engine) runForkStep(
 		Input:     cloneRawJSON(joinedJSON),
 		StartedOn: joinNow,
 	})
-	applySetContext(state.globalCtx, graph.steps[joinID].SetContext, joinedJSON)
+	joinStepCtx := withStepConfig(ctx, graph.config, graph.steps[joinID].Config)
+	applySetContext(joinStepCtx, state.globalCtx, graph.steps[joinID].SetContext, joinedJSON)
 	e.recordStepFinish(ctx, state, joinIdx, model.WorkflowStatusCodes.COMPLETED, joinedJSON, "", 0, entity.Now())
 
 	logger.Info("parallel join completed: instance=%s fork=%s join=%s mode=%s duration_ms=%d",
@@ -905,11 +911,10 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// applySetContext evaluates a step's SetContext directives against its JSON output
-// and writes the resolved values to the workflow's GlobalContext.
-// A string value equal to "$" stores the entire parsed output; a string starting with "$."
-// extracts that dot-path from the output JSON; any other value is stored literally.
-func applySetContext(gc *GlobalContext, directives entity.Json, output json.RawMessage) {
+// applySetContext evaluates a step's SetContext directives against its JSON output,
+// shared context (ctx.XXX), and read-only config (config.XXX), and writes the resolved values
+// to the workflow's shared GlobalContext.
+func applySetContext(ctx context.Context, gc *GlobalContext, directives entity.Json, output json.RawMessage) {
 	if gc == nil || len(directives) == 0 {
 		return
 	}
@@ -928,14 +933,42 @@ func applySetContext(gc *GlobalContext, directives entity.Json, output json.RawM
 	for key, expr := range directives {
 		if s, ok := expr.(string); ok {
 			trimmed := strings.TrimSpace(s)
-			if trimmed == "$" {
+			switch {
+			case trimmed == "$":
 				gc.Set(key, ensureParsed())
 				continue
-			}
-			if strings.HasPrefix(trimmed, "$.") {
+			case strings.HasPrefix(trimmed, "$."):
 				if val, found := lookupPath(ensureParsed(), trimmed[2:]); found {
 					gc.Set(key, val)
 				}
+				continue
+			case strings.HasPrefix(trimmed, "step."):
+				if val, found := lookupPath(ensureParsed(), trimmed[5:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			case strings.HasPrefix(trimmed, "input."):
+				if val, found := lookupPath(ensureParsed(), trimmed[6:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			case strings.HasPrefix(trimmed, "ctx."):
+				if val, found := lookupMapOrPath(map[string]any(gc.Snapshot()), trimmed[4:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			case strings.HasPrefix(trimmed, "config."):
+				if val, found := lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), trimmed[7:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			case strings.HasPrefix(trimmed, "cfg."):
+				if val, found := lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), trimmed[4:]); found {
+					gc.Set(key, val)
+				}
+				continue
+			case strings.Contains(s, "{{"):
+				gc.Set(key, ResolveValuePlaceholders(ctx, output, s))
 				continue
 			}
 		}
