@@ -78,13 +78,10 @@
                       <span class="tpl-vendor-chip">{{ tpl.vendor }}</span>
                     }
                   </div>
-                  <span class="tpl-meta">
-                    {{ triggerLabel(tpl) }} &bull; {{ (tpl.steps ?? []).length }} steps
-                  </span>
+                  <span class="tpl-meta">{{ triggerLabel(tpl) }}</span>
                 </div>
 
                 <h3 class="tpl-title">{{ tpl.name }}</h3>
-                <p class="tpl-summary">{{ tpl.description || 'No description provided.' }}</p>
 
                 @if (!hasImageError(tpl.id)) {
                   <div class="tpl-logo-wrap">
@@ -148,7 +145,6 @@
                       <span class="tpl-vendor-chip">{{ tpl.vendor }}</span>
                     }
                   </div>
-                  <p class="tpl-summary">{{ tpl.description || 'No description provided.' }}</p>
                   <div class="tpl-list-chips">
                     @for (v of tpl.config ?? []; track v.key) {
                       <code class="tpl-var-chip">config.{{ v.key }}</code>
@@ -157,9 +153,7 @@
                 </div>
 
                 <div class="tpl-list-side">
-                  <span class="tpl-meta">
-                    {{ triggerLabel(tpl) }} &bull; {{ (tpl.steps ?? []).length }} steps
-                  </span>
+                  <span class="tpl-meta">{{ triggerLabel(tpl) }}</span>
                   <p-button
                     label="Use Template"
                     icon="pi pi-check"

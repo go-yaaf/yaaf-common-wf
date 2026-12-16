@@ -114,13 +114,6 @@
   line-height: 1.35;
 }
 
-.tpl-summary {
-  margin: 0;
-  font-size: 12px;
-  color: #475569;
-  line-height: 1.45;
-}
-
 .tpl-logo-wrap {
   display: flex;
   align-items: center;
