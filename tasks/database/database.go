@@ -33,28 +33,12 @@ const (
 	ConfigTimeoutSec  = "timeoutSec"
 )
 
-const (
-	defaultQueryTimeout = 30 * time.Second
-	defaultSQLiteMemDSN = "file:yaaf_wf_memdb?mode=memory&cache=shared"
-)
+const defaultQueryTimeout = 30 * time.Second
 
 var (
-	poolMu    sync.RWMutex
-	sqlPools  = make(map[string]*sql.DB)
-	memDBOnce sync.Once
-	memDB     *sql.DB
-	memDBErr  error
+	poolMu   sync.RWMutex
+	sqlPools = make(map[string]*sql.DB)
 )
-
-func getDefaultSQLDB() (*sql.DB, error) {
-	memDBOnce.Do(func() {
-		memDB, memDBErr = sql.Open("sqlite", defaultSQLiteMemDSN)
-		if memDBErr == nil {
-			memDB.SetMaxOpenConns(1)
-		}
-	})
-	return memDB, memDBErr
-}
 
 func getPooledSQLDB(driverName, dsn string) (*sql.DB, error) {
 	key := driverName + "|" + dsn
@@ -92,11 +76,12 @@ type Response struct {
 	Row          entity.Json   `json:"row,omitempty"`
 }
 
-// Task executes parameterized SQL queries/commands using a shared in-memory SQLite database (or configured DSN).
+// Task executes parameterized SQL queries/commands using the IDatabase injected on the workflow Engine
+// via workflow.WithTaskDatabase (or an explicit DbConfig.DSN override).
 var Task workflow.TaskFunc = New(nil)
 
 // New creates a Database TaskFunc backed by the provided yaaf-common database.IDatabase.
-// When DbConfig.DSN is empty and db is nil, a shared in-memory SQLite database is used.
+// When DbConfig.DSN is empty and db is nil, the task resolves TaskDatabase from the workflow Engine execution context.
 func New(db database.IDatabase) workflow.TaskFunc {
 	return newTask(db, nil)
 }
@@ -137,18 +122,27 @@ func newTask(yaafDB database.IDatabase, injectedSQL *sql.DB) workflow.TaskFunc {
 		queryCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		// Path 1: Host injected yaaf-common database.IDatabase and no explicit override DSN.
-		if yaafDB != nil && dsn == "" && (driver == "" || driver == "yaaf") {
-			return runViaIDatabase(yaafDB, op, query, args, cfg.SingleRow, cfg.FailOnEmpty)
+		// Path 1: Host-injected yaaf-common database.IDatabase (via New(db) or Engine's WithTaskDatabase) when no override DSN is specified.
+		if dsn == "" && (driver == "" || driver == "yaaf") {
+			if yaafDB != nil {
+				return runViaIDatabase(yaafDB, op, query, args, cfg.SingleRow, cfg.FailOnEmpty)
+			}
+			if injectedSQL == nil {
+				ctxDB, ok := workflow.TaskDatabaseFromContext(ctx)
+				if !ok {
+					return nil, fmt.Errorf("db task: TaskDatabase (IDatabase) is not configured on the workflow engine")
+				}
+				return runViaIDatabase(ctxDB, op, query, args, cfg.SingleRow, cfg.FailOnEmpty)
+			}
 		}
 
-		// Path 2: Injected *sql.DB (when no override DSN) or pooled DSN / default SQLite.
+		// Path 2: Explicitly injected *sql.DB (NewWithSQL) or pooled DSN override.
 		var sqlDB *sql.DB
 		var err error
 		if injectedSQL != nil && dsn == "" {
 			sqlDB = injectedSQL
 		} else if dsn == "" {
-			sqlDB, err = getDefaultSQLDB()
+			return nil, fmt.Errorf("db task: TaskDatabase (IDatabase) or explicit DSN is required")
 		} else {
 			sqlDriver := inferSQLDriver(driver, dsn)
 			sqlDB, err = getPooledSQLDB(sqlDriver, dsn)

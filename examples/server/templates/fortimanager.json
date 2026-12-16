@@ -1,0 +1,109 @@
+{
+  "id": "fortimanager",
+  "name": "Fortinet FortiManager (JSON-RPC API)",
+  "version": "1.0",
+  "description": "Session-based Fortinet FortiManager JSON-RPC workflow. Authenticates to obtain a session token, creates a blocked-IP firewall address object in the configured ADOM, installs the policy package to push the change to the target FortiGate device, and logs out. The policy package and FortiGate device must already exist in FortiManager.",
+  "category": "Action",
+  "vendor": "fortinet",
+  "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "management_ip", "value": "" },
+    { "key": "username", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "adom", "value": "root" },
+    { "key": "device_name", "value": "" },
+    { "key": "vdom", "value": "root" },
+    { "key": "pkg", "value": "default" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Block a device IP via Fortinet FortiManager JSON-RPC",
+        "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}"
+      },
+      "setContext": {
+        "device": "$.device"
+      }
+    },
+    {
+      "id": "login",
+      "name": "Login",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/jsonrpc",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":1,\"method\":\"exec\",\"params\":[{\"url\":\"/sys/login/user\",\"data\":{\"user\":\"{{config.username}}\",\"passwd\":\"{{config.password}}\"}}]}",
+        "failOnErrorStatus": true
+      },
+      "setContext": {
+        "session": "$.body.session"
+      }
+    },
+    {
+      "id": "add-address",
+      "name": "Add Address Object - Block IP",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/jsonrpc",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":1,\"method\":\"add\",\"params\":[{\"url\":\"/pm/config/adom/{{config.adom}}/obj/firewall/address\",\"data\":[{\"name\":\"BLOCKED_{{ctx.device.ip}}\",\"type\":0,\"subnet\":[\"{{ctx.device.ip}}\",\"255.255.255.255\"],\"comment\":\"Automatic block from integration system\"}]}],\"session\":\"{{ctx.session}}\"}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "install-package",
+      "name": "Install Package",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/jsonrpc",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":1,\"method\":\"exec\",\"params\":[{\"url\":\"/securityconsole/install/package\",\"data\":{\"adom\":\"{{config.adom}}\",\"pkg\":\"{{config.pkg}}\",\"scope\":[{\"name\":\"{{config.device_name}}\",\"vdom\":\"{{config.vdom}}\"}]}}],\"session\":\"{{ctx.session}}\"}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "logout",
+      "name": "Logout",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/jsonrpc",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"id\":1,\"method\":\"exec\",\"params\":[{\"url\":\"/sys/logout\"}],\"session\":\"{{ctx.session}}\"}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "login" },
+    { "from": "login", "to": "add-address" },
+    { "from": "add-address", "to": "install-package" },
+    { "from": "install-package", "to": "logout" },
+    { "from": "logout", "to": "end" }
+  ]
+}

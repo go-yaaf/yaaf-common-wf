@@ -47,6 +47,42 @@ func WithTemplateStore(store TemplateStore) EngineOption {
 	}
 }
 
+// WithTaskDatabase injects a concrete database.IDatabase for Database ("db.query") tasks.
+// When omitted (or nil), "db.query" is hidden from AvailableTasks and rejected during validation.
+func WithTaskDatabase(db database.IDatabase) EngineOption {
+	return func(e *Engine) {
+		if isConcreteNonNil(db) {
+			e.taskDB = db
+		}
+	}
+}
+
+// WithTaskMessageBus injects a concrete messaging.IMessageBus for Messaging ("mq.publish") tasks.
+// When omitted (or nil), "mq.publish" is hidden from AvailableTasks and rejected during validation.
+func WithTaskMessageBus(bus messaging.IMessageBus) EngineOption {
+	return func(e *Engine) {
+		if isConcreteNonNil(bus) {
+			e.taskBus = bus
+		}
+	}
+}
+
+// WithTaskDataCache injects a concrete database.IDataCache for Cache ("cache.op") tasks.
+// When omitted (or nil), "cache.op" is hidden from AvailableTasks and rejected during validation.
+func WithTaskDataCache(cache database.IDataCache) EngineOption {
+	return func(e *Engine) {
+		if isConcreteNonNil(cache) {
+			e.taskCache = cache
+		}
+	}
+}
+
+const (
+	builtinTaskMessaging = "mq.publish"
+	builtinTaskDatabase  = "db.query"
+	builtinTaskCache     = "cache.op"
+)
+
 // Engine acts as the workflow controller: it resolves workflow-level transitions,
 // orchestrates sequential, parallel (fork/join), and conditional routes, and tracks/logs instances.
 type Engine struct {
@@ -56,6 +92,9 @@ type Engine struct {
 	templates       TemplateStore
 	bus             messaging.IMessageBus
 	cache           database.IDataCache
+	taskDB          database.IDatabase
+	taskBus         messaging.IMessageBus
+	taskCache       database.IDataCache
 	triggerShardKey string
 	schedTick       time.Duration
 	schedClock      func() time.Time
@@ -102,6 +141,103 @@ func NewEngine(registry *TaskRegistry, store Store, opts ...EngineOption) (*Engi
 		opt(e)
 	}
 	return e, nil
+}
+
+// TaskDatabase returns the injected database.IDatabase used for "db.query" tasks, or nil.
+func (e *Engine) TaskDatabase() database.IDatabase {
+	if e == nil {
+		return nil
+	}
+	return e.taskDB
+}
+
+// TaskMessageBus returns the injected messaging.IMessageBus used for "mq.publish" tasks, or nil.
+func (e *Engine) TaskMessageBus() messaging.IMessageBus {
+	if e == nil {
+		return nil
+	}
+	return e.taskBus
+}
+
+// TaskDataCache returns the injected database.IDataCache used for "cache.op" tasks, or nil.
+func (e *Engine) TaskDataCache() database.IDataCache {
+	if e == nil {
+		return nil
+	}
+	return e.taskCache
+}
+
+// IsTaskAvailable reports whether taskName is registered and has any required concrete
+// engine dependency injected (TaskDatabase for "db.query", TaskMessageBus for "mq.publish",
+// TaskDataCache for "cache.op").
+func (e *Engine) IsTaskAvailable(taskName string) bool {
+	if e == nil || e.registry == nil || !e.registry.Has(taskName) {
+		return false
+	}
+	switch taskName {
+	case builtinTaskMessaging:
+		return e.taskBus != nil
+	case builtinTaskDatabase:
+		return e.taskDB != nil
+	case builtinTaskCache:
+		return e.taskCache != nil
+	default:
+		return true
+	}
+}
+
+// AvailableTasks returns the sorted list of registered task names whose required concrete
+// dependencies are configured on the Engine.
+func (e *Engine) AvailableTasks() []string {
+	if e == nil || e.registry == nil {
+		return nil
+	}
+	all := e.registry.List()
+	out := make([]string, 0, len(all))
+	for _, name := range all {
+		if e.IsTaskAvailable(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ValidateDefinition validates structural integrity, registered tasks, and that any
+// connectivity task ("mq.publish", "db.query", "cache.op") has a concrete implementation injected.
+func (e *Engine) ValidateDefinition(def *model.WorkflowDefinition) error {
+	var reg *TaskRegistry
+	if e != nil {
+		reg = e.registry
+	}
+	if err := ValidateDefinitionTasks(def, reg); err != nil {
+		return err
+	}
+	if e == nil || def == nil {
+		return nil
+	}
+	for _, step := range def.Steps {
+		if step.Type != model.StepTypeCodes.TASK {
+			continue
+		}
+		if e.IsTaskAvailable(step.Task) {
+			continue
+		}
+		switch step.Task {
+		case builtinTaskDatabase:
+			return fmt.Errorf("%w: step %q requires TaskDatabase (IDatabase) to be injected for task %q",
+				ErrTaskNotFound, step.Id, step.Task)
+		case builtinTaskMessaging:
+			return fmt.Errorf("%w: step %q requires TaskMessageBus (IMessageBus) to be injected for task %q",
+				ErrTaskNotFound, step.Id, step.Task)
+		case builtinTaskCache:
+			return fmt.Errorf("%w: step %q requires TaskDataCache (IDataCache) to be injected for task %q",
+				ErrTaskNotFound, step.Id, step.Task)
+		default:
+			return fmt.Errorf("%w: step %q references unavailable task %q",
+				ErrTaskNotFound, step.Id, step.Task)
+		}
+	}
+	return nil
 }
 
 // SaveDefinition persists a workflow definition in the configured DefinitionStore.
@@ -153,7 +289,7 @@ func (e *Engine) DeleteTemplate(ctx context.Context, id string) error {
 
 // Run executes a workflow definition synchronously and returns the final WorkflowInstance.
 func (e *Engine) Run(ctx context.Context, def *model.WorkflowDefinition, input json.RawMessage) (*model.WorkflowInstance, error) {
-	if err := ValidateDefinitionTasks(def, e.registry); err != nil {
+	if err := e.ValidateDefinition(def); err != nil {
 		return nil, err
 	}
 
@@ -192,7 +328,7 @@ func (e *Engine) Start(ctx context.Context, def *model.WorkflowDefinition, input
 }
 
 func (e *Engine) startWithContext(ctx context.Context, def *model.WorkflowDefinition, input json.RawMessage, extraCtx entity.Json) (string, error) {
-	if err := ValidateDefinitionTasks(def, e.registry); err != nil {
+	if err := e.ValidateDefinition(def); err != nil {
 		return "", err
 	}
 
@@ -464,7 +600,8 @@ func (e *Engine) executeWithState(ctx context.Context, def *model.WorkflowDefini
 	}
 	inst := state.inst
 	graph := compileGraph(def)
-	execCtx := withStepConfig(withGlobalContext(ctx, gc), graph.config, nil)
+	baseCtx := withTaskDependencies(ctx, e.taskDB, e.taskBus, e.taskCache)
+	execCtx := withStepConfig(withGlobalContext(baseCtx, gc), graph.config, nil)
 	state.mu.Lock()
 	inst.Context = gc.Snapshot()
 	state.mu.Unlock()

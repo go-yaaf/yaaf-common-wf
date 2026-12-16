@@ -15,7 +15,7 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
-func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
+func newTestEngine(t *testing.T, reg *workflow.TaskRegistry, opts ...workflow.EngineOption) *workflow.Engine {
 	t.Helper()
 	db, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
@@ -25,7 +25,7 @@ func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
 	require.NoError(t, err)
 	require.NoError(t, st.InitDDL())
 
-	eng, err := workflow.NewEngine(reg, st)
+	eng, err := workflow.NewEngine(reg, st, opts...)
 	require.NoError(t, err)
 	return eng
 }
@@ -36,7 +36,7 @@ func TestCacheOperationsWorkflow(t *testing.T) {
 	defer func() { _ = dc.Close() }()
 
 	reg := workflow.NewTaskRegistry()
-	reg.MustRegister(cachetask.TaskName, cachetask.New(dc))
+	reg.MustRegister(cachetask.TaskName, cachetask.Task)
 
 	def, err := workflow.NewBuilder("cache-wf", "Cache Workflow").
 		Context("env", "test").
@@ -72,7 +72,7 @@ func TestCacheOperationsWorkflow(t *testing.T) {
 		Build()
 	require.NoError(t, err)
 
-	engine := newTestEngine(t, reg)
+	engine := newTestEngine(t, reg, workflow.WithTaskDataCache(dc))
 	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{"orderId":"ORD-50"}`))
 	require.NoError(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)

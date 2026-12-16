@@ -2,12 +2,78 @@ package workflow
 
 import (
 	"context"
+	"reflect"
 	"sync"
 
+	"github.com/go-yaaf/yaaf-common/database"
 	"github.com/go-yaaf/yaaf-common/entity"
+	"github.com/go-yaaf/yaaf-common/messaging"
 )
 
-type globalCtxKey struct{}
+type (
+	globalCtxKey    struct{}
+	taskDBCtxKey    struct{}
+	taskBusCtxKey   struct{}
+	taskCacheCtxKey struct{}
+)
+
+func isConcreteNonNil(v any) bool {
+	if v == nil {
+		return false
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return !rv.IsNil()
+	default:
+		return true
+	}
+}
+
+func withTaskDependencies(
+	ctx context.Context,
+	db database.IDatabase,
+	bus messaging.IMessageBus,
+	cache database.IDataCache,
+) context.Context {
+	if isConcreteNonNil(db) {
+		ctx = context.WithValue(ctx, taskDBCtxKey{}, db)
+	}
+	if isConcreteNonNil(bus) {
+		ctx = context.WithValue(ctx, taskBusCtxKey{}, bus)
+	}
+	if isConcreteNonNil(cache) {
+		ctx = context.WithValue(ctx, taskCacheCtxKey{}, cache)
+	}
+	return ctx
+}
+
+// TaskDatabaseFromContext returns the workflow Engine's injected database.IDatabase (if configured).
+func TaskDatabaseFromContext(ctx context.Context) (database.IDatabase, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	db, ok := ctx.Value(taskDBCtxKey{}).(database.IDatabase)
+	return db, ok && isConcreteNonNil(db)
+}
+
+// TaskMessageBusFromContext returns the workflow Engine's injected messaging.IMessageBus (if configured).
+func TaskMessageBusFromContext(ctx context.Context) (messaging.IMessageBus, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	bus, ok := ctx.Value(taskBusCtxKey{}).(messaging.IMessageBus)
+	return bus, ok && isConcreteNonNil(bus)
+}
+
+// TaskDataCacheFromContext returns the workflow Engine's injected database.IDataCache (if configured).
+func TaskDataCacheFromContext(ctx context.Context) (database.IDataCache, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	cache, ok := ctx.Value(taskCacheCtxKey{}).(database.IDataCache)
+	return cache, ok && isConcreteNonNil(cache)
+}
 
 // GlobalContext is a thread-safe runtime key/value store shared across all steps
 // (including concurrent parallel branches) of a running workflow instance.

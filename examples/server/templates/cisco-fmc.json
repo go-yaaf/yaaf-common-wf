@@ -1,0 +1,93 @@
+{
+  "id": "cisco-fmc",
+  "name": "Cisco Secure Firewall (FMC REST API)",
+  "version": "1.0",
+  "description": "Token-based Cisco FMC REST API workflow. Authenticates via HTTP Basic to obtain an access token and domain UUID from response headers, creates a blocked-IP host object in the FMC object store, and triggers a deployment to push the staged change to the target firewall device. The host object must already be referenced in an Access Control Policy with a Block action.",
+  "category": "Action",
+  "vendor": "cisco",
+  "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "fmc_ip", "value": "" },
+    { "key": "username", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "basic_auth", "value": "" },
+    { "key": "device_id", "value": "" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Block a device IP on Cisco Secure Firewall FMC",
+        "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}"
+      },
+      "setContext": {
+        "device": "$.device"
+      }
+    },
+    {
+      "id": "generate-token",
+      "name": "Generate Token",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.fmc_ip}}/api/fmc_platform/v1/auth/generatetoken",
+        "headers": {
+          "Authorization": "Basic {{config.basic_auth}}"
+        },
+        "failOnErrorStatus": true
+      },
+      "setContext": {
+        "access_token": "$.headers.X-Auth-Access-Token",
+        "domain_uuid": "$.headers.Global_domain_uuid"
+      }
+    },
+    {
+      "id": "create-host",
+      "name": "Create Host Object - Block IP",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.fmc_ip}}/api/fmc_config/v1/domain/{{ctx.domain_uuid}}/object/hosts",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-auth-access-token": "{{ctx.access_token}}"
+        },
+        "body": "{\"name\":\"BLOCKED_{{ctx.device.ip}}\",\"type\":\"Host\",\"value\":\"{{ctx.device.ip}}\",\"description\":\"Automatic block from integration system\",\"overridable\":false}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "deploy-changes",
+      "name": "Deploy Changes to Device",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.fmc_ip}}/api/fmc_config/v1/domain/{{ctx.domain_uuid}}/deployment/deploymentrequests",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-auth-access-token": "{{ctx.access_token}}"
+        },
+        "body": "{\"type\":\"DeploymentRequest\",\"forceDeploy\":true,\"ignoreWarning\":true,\"version\":\"0000000000000\",\"deviceList\":[\"{{config.device_id}}\"]}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "generate-token" },
+    { "from": "generate-token", "to": "create-host" },
+    { "from": "create-host", "to": "deploy-changes" },
+    { "from": "deploy-changes", "to": "end" }
+  ]
+}

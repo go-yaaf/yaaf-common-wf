@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-yaaf/yaaf-common/database"
 	"github.com/go-yaaf/yaaf-common/entity"
 	"github.com/go-yaaf/yaaf-common/messaging"
 	yaafrest "github.com/go-yaaf/yaaf-common/rest"
@@ -58,9 +59,9 @@ func TestServerHealthAndTaskCatalog(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &catalog))
 	assert.Contains(t, catalog.Tasks, "http.request")
 	assert.Contains(t, catalog.Tasks, "smtp.send")
-	assert.Contains(t, catalog.Tasks, "mq.publish")
-	assert.Contains(t, catalog.Tasks, "db.query")
-	assert.Contains(t, catalog.Tasks, "cache.op")
+	assert.NotContains(t, catalog.Tasks, "mq.publish")
+	assert.NotContains(t, catalog.Tasks, "db.query")
+	assert.NotContains(t, catalog.Tasks, "cache.op")
 	assert.Contains(t, catalog.Tasks, "ai.prompt")
 	assert.Contains(t, catalog.Tasks, "json.map")
 	assert.Contains(t, catalog.Tasks, "template.render")
@@ -346,12 +347,12 @@ func TestServerTemplatesCRUDAndFilter(t *testing.T) {
 
 	h := app.server.Handler()
 
-	// 1. List all 8 seeded templates across Event, Alert, Insight, Action
+	// 1. List all 9 seeded templates across Action and Event
 	rec := doRequest(t, h, http.MethodGet, "/api/v1/templates", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	var listResp yaafrest.EntitiesResponse[*model.WorkflowTemplate]
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
-	assert.Equal(t, 8, listResp.Total)
+	assert.Equal(t, 9, listResp.Total)
 	seenCats := map[string]int{}
 	for _, tpl := range listResp.List {
 		seenCats[tpl.Category]++
@@ -360,22 +361,32 @@ func TestServerTemplatesCRUDAndFilter(t *testing.T) {
 		assert.NotEmpty(t, tpl.Vendor)
 		assert.NotEmpty(t, tpl.Config)
 	}
-	assert.Equal(t, map[string]int{"Event": 2, "Alert": 2, "Insight": 2, "Action": 2}, seenCats)
+	assert.Equal(t, map[string]int{"Action": 5, "Event": 4}, seenCats)
+
+	// 1b. Fetch embedded PNG image for seeded template and 404 for unknown template ID
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/checkpoint-quantum/image", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+	assert.True(t, len(rec.Body.Bytes()) > 8)
+	assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, rec.Body.Bytes()[:4])
+
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/unknown-id/image", "")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
 
 	// 2. Filter by category and vendor
-	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?category=Insight", "")
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?category=Event", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
-	assert.Equal(t, 2, listResp.Total)
+	assert.Equal(t, 4, listResp.Total)
 	for _, tpl := range listResp.List {
-		assert.Equal(t, model.TemplateCategories.INSIGHT, tpl.Category)
+		assert.Equal(t, model.TemplateCategories.EVENT, tpl.Category)
 	}
 
-	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?vendor=Stripe", "")
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?vendor=checkpoint", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
 	assert.Equal(t, 1, listResp.Total)
-	assert.Equal(t, "tpl-stripe-payment-event", listResp.List[0].Id)
+	assert.Equal(t, "checkpoint-quantum", listResp.List[0].Id)
 
 	// 3. Reject invalid category on POST
 	invalidPayload := `{
@@ -502,7 +513,7 @@ func TestServerConfigAndIdempotentSeeding(t *testing.T) {
 
 	_, totalTmpls, err = app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
 	require.NoError(t, err)
-	assert.Equal(t, 8, totalTmpls)
+	assert.Equal(t, 9, totalTmpls)
 
 	// Invalid database URI scheme fails fast with a descriptive error
 	_, err = NewApplicationWithConfig(ServerConfig{DatabaseURI: "mysql://user:pass@localhost:3306/wf"})
@@ -620,4 +631,80 @@ func TestServerTimeSchedulerTrigger(t *testing.T) {
 	assert.JSONEq(t, `{"job":"ping","triggerType":"TIME","scheduleMode":"interval"}`, string(inst.Output))
 	assert.Equal(t, "TIME", inst.Context["triggerType"])
 	assert.Equal(t, "interval", inst.Context["scheduleMode"])
+}
+
+func TestServerTaskConnectivityVisibilityAndExecution(t *testing.T) {
+	taskDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = taskDB.Close() }()
+
+	taskBus, err := messaging.NewInMemoryMessageBus()
+	require.NoError(t, err)
+	defer func() { _ = taskBus.Close() }()
+
+	taskCache, err := database.NewInMemoryDataCache()
+	require.NoError(t, err)
+	defer func() { _ = taskCache.Close() }()
+
+	// 1. Selective injection: only TaskDataCache provided -> cache.op visible, db.query & mq.publish hidden.
+	cacheOnlyApp, err := NewApplicationWithConfig(ServerConfig{
+		SeedData:      false,
+		TaskDataCache: taskCache,
+	})
+	require.NoError(t, err)
+	defer func() { _ = cacheOnlyApp.Close(context.Background()) }()
+
+	rec := doRequest(t, cacheOnlyApp.server.Handler(), http.MethodGet, "/api/v1/tasks", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var cat TaskCatalog
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cat))
+	assert.Contains(t, cat.Tasks, "cache.op")
+	assert.NotContains(t, cat.Tasks, "db.query")
+	assert.NotContains(t, cat.Tasks, "mq.publish")
+
+	// 2. Full injection of TaskDatabase, TaskMessageBus, and TaskDataCache -> all three visible and runnable.
+	fullApp, err := NewApplicationWithConfig(ServerConfig{
+		SeedData:       false,
+		TaskDatabase:   taskDB,
+		TaskMessageBus: taskBus,
+		TaskDataCache:  taskCache,
+	})
+	require.NoError(t, err)
+	defer func() { _ = fullApp.Close(context.Background()) }()
+
+	h := fullApp.server.Handler()
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/tasks", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cat))
+	assert.Contains(t, cat.Tasks, "cache.op")
+	assert.Contains(t, cat.Tasks, "db.query")
+	assert.Contains(t, cat.Tasks, "mq.publish")
+
+	// Run a cache.op workflow end-to-end through the server API using engine-injected TaskDataCache.
+	cacheWF := `{
+		"id": "cache-roundtrip",
+		"name": "Cache Roundtrip",
+		"startStepId": "start",
+		"steps": [
+			{"id": "start", "type": 4, "trigger": 1},
+			{"id": "set", "type": 1, "task": "cache.op", "cacheConfig": {"operation": "SET", "key": "greeting", "value": "hello"}},
+			{"id": "get", "type": 1, "task": "cache.op", "cacheConfig": {"operation": "GET", "key": "greeting"}},
+			{"id": "end", "type": 5}
+		],
+		"transitions": [
+			{"from": "start", "to": "set"},
+			{"from": "set", "to": "get"},
+			{"from": "get", "to": "end"}
+		]
+	}`
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/workflows", cacheWF)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/workflows/cache-roundtrip/run", `{}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var runResp yaafrest.EntityResponse[*model.WorkflowInstance]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &runResp))
+	require.NotNil(t, runResp.Entity)
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, runResp.Entity.Status)
+	assert.JSONEq(t, `{"operation":"GET","key":"greeting","found":true,"value":"hello"}`, string(runResp.Entity.Output))
 }

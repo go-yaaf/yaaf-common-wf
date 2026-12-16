@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-yaaf/yaaf-common/database"
@@ -28,19 +27,6 @@ const (
 	ConfigFailOnMiss = "failOnMiss"
 )
 
-var (
-	defaultCacheOnce sync.Once
-	defaultCache     database.IDataCache
-	defaultCacheErr  error
-)
-
-func getDefaultCache() (database.IDataCache, error) {
-	defaultCacheOnce.Do(func() {
-		defaultCache, defaultCacheErr = database.NewInMemoryDataCache()
-	})
-	return defaultCache, defaultCacheErr
-}
-
 // Response is the JSON output produced by cache.op.
 type Response struct {
 	Operation string `json:"operation"`
@@ -53,19 +39,20 @@ type Response struct {
 	Value     any    `json:"value,omitempty"`
 }
 
-// Task executes cache operations against a shared in-memory IDataCache.
+// Task executes cache operations against the IDataCache injected on the workflow Engine
+// via workflow.WithTaskDataCache.
 var Task workflow.TaskFunc = New(nil)
 
 // New creates a Cache TaskFunc backed by the provided database.IDataCache.
-// If cache is nil, a shared in-memory IDataCache is used.
+// When cache is nil, the task resolves TaskDataCache from the workflow Engine execution context.
 func New(cache database.IDataCache) workflow.TaskFunc {
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		targetCache := cache
 		if targetCache == nil {
-			var err error
-			targetCache, err = getDefaultCache()
-			if err != nil {
-				return nil, fmt.Errorf("cache task: init default cache: %w", err)
+			var ok bool
+			targetCache, ok = workflow.TaskDataCacheFromContext(ctx)
+			if !ok {
+				return nil, fmt.Errorf("cache task: TaskDataCache (IDataCache) is not configured on the workflow engine")
 			}
 		}
 

@@ -6,22 +6,32 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-yaaf/yaaf-common-postgresql/postgresql"
 	yaafconfig "github.com/go-yaaf/yaaf-common/config"
+	"github.com/go-yaaf/yaaf-common/database"
+	"github.com/go-yaaf/yaaf-common/messaging"
 )
 
-// ServerConfig holds runtime configuration injected via environment variables or CLI flags.
+// ServerConfig holds runtime configuration injected via environment variables, CLI flags,
+// or programmatically when embedding the server in a host application.
 type ServerConfig struct {
 	Port            int
 	UIDir           string
-	DatabaseURI     string // Empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
-	DataCacheURI    string // Optional redis(s)://... -> Redis IDataCache for cache.op
-	MessagingURI    string // Optional redis(s)://... -> Redis IMessageBus for mq.publish and DB notifications
-	ShardKey        string // Optional tenant/shard key passed to yaafdb.WithShardKey
-	SeedData        bool   // Seed starter workflows & templates if absent (default: true)
-	EnableScheduler bool   // Enable built-in TIME trigger scheduler (default: true)
-	LogLevel        string // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
-	LogJSONFormat   bool   // Emit Cloud Run / GCP compatible JSON logs (default: true)
+	DatabaseURI     string                // Workflow persistence DB URI: empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
+	TaskDatabaseURI string                // Optional TaskDatabase URI for db.query tasks ("memory" or postgresql://...)
+	DataCacheURI    string                // Optional TaskDataCache URI for cache.op tasks (redis://..., rediss://..., or "memory")
+	MessagingURI    string                // Optional TaskMessageBus URI for mq.publish tasks & DB change events (redis://..., rediss://..., or "memory")
+	TaskDatabase    database.IDatabase    // Optional concrete TaskDatabase injected programmatically
+	TaskMessageBus  messaging.IMessageBus // Optional concrete TaskMessageBus injected programmatically
+	TaskDataCache   database.IDataCache   // Optional concrete TaskDataCache injected programmatically
+	ShardKey        string                // Optional tenant/shard key passed to yaafdb.WithShardKey
+	SeedData        bool                  // Seed starter workflows & templates if absent (default: true)
+	EnableScheduler bool                  // Enable built-in TIME trigger scheduler (default: true)
+	LogLevel        string                // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
+	LogJSONFormat   bool                  // Emit Cloud Run / GCP compatible JSON logs (default: true)
 }
+
+var _ = postgresql.NewPostgresDatabase
 
 // LoadServerConfigFromEnv builds a ServerConfig from environment variables with Cloud Run-friendly defaults.
 func LoadServerConfigFromEnv() ServerConfig {
@@ -29,8 +39,9 @@ func LoadServerConfigFromEnv() ServerConfig {
 		Port:            8080,
 		UIDir:           "examples/ui/dist/yaaf-wf-ui/browser",
 		DatabaseURI:     firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
-		DataCacheURI:    firstNonEmptyEnv("DATACACHE_URI", "WF_DATACACHE_URI"),
-		MessagingURI:    firstNonEmptyEnv("MESSAGING_URI", "WF_MESSAGING_URI"),
+		TaskDatabaseURI: firstNonEmptyEnv("TASK_DATABASE_URI"),
+		DataCacheURI:    firstNonEmptyEnv("TASK_DATACACHE_URI", "DATACACHE_URI", "WF_DATACACHE_URI"),
+		MessagingURI:    firstNonEmptyEnv("TASK_MESSAGING_URI", "MESSAGING_URI", "WF_MESSAGING_URI"),
 		ShardKey:        strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
 		SeedData:        parseBoolEnv("SEED_DATA", true),
 		EnableScheduler: parseBoolEnv("SCHEDULER_ENABLED", true),

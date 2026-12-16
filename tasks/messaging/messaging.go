@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/go-yaaf/yaaf-common/entity"
 	"github.com/go-yaaf/yaaf-common/messaging"
@@ -34,19 +33,6 @@ const (
 	PatternPush    = "PUSH"
 )
 
-var (
-	defaultBusOnce sync.Once
-	defaultBus     messaging.IMessageBus
-	defaultBusErr  error
-)
-
-func getDefaultBus() (messaging.IMessageBus, error) {
-	defaultBusOnce.Do(func() {
-		defaultBus, defaultBusErr = messaging.NewInMemoryMessageBus()
-	})
-	return defaultBus, defaultBusErr
-}
-
 type busMessage struct {
 	messaging.BaseMessage
 	MsgPayload any               `json:"payload"`
@@ -69,19 +55,20 @@ type Response struct {
 	Payload   any               `json:"payload,omitempty"`
 }
 
-// Task publishes or pushes a message using a shared in-memory IMessageBus.
+// Task publishes or pushes a message using the IMessageBus injected on the workflow Engine
+// via workflow.WithTaskMessageBus.
 var Task workflow.TaskFunc = New(nil)
 
 // New creates a Messaging TaskFunc backed by the provided messaging.IMessageBus.
-// If bus is nil, a shared in-memory message bus is used.
+// When bus is nil, the task resolves TaskMessageBus from the workflow Engine execution context.
 func New(bus messaging.IMessageBus) workflow.TaskFunc {
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		targetBus := bus
 		if targetBus == nil {
-			var err error
-			targetBus, err = getDefaultBus()
-			if err != nil {
-				return nil, fmt.Errorf("messaging task: init default bus: %w", err)
+			var ok bool
+			targetBus, ok = workflow.TaskMessageBusFromContext(ctx)
+			if !ok {
+				return nil, fmt.Errorf("messaging task: TaskMessageBus (IMessageBus) is not configured on the workflow engine")
 			}
 		}
 

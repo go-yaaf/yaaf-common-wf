@@ -539,7 +539,7 @@ func (e *Engine) StartDebug(
 	input json.RawMessage,
 	opts ...DebugOption,
 ) (*DebugSession, error) {
-	if err := ValidateDefinitionTasks(def, e.registry); err != nil {
+	if err := e.ValidateDefinition(def); err != nil {
 		return nil, err
 	}
 

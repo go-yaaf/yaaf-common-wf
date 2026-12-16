@@ -278,4 +278,8 @@ export class WorkflowApiService {
       `${this.baseUrl}/templates/${encodeURIComponent(id)}`,
     );
   }
+
+  getTemplateImageUrl(id: string): string {
+    return `${this.baseUrl}/templates/${encodeURIComponent(id)}/image`;
+  }
 }

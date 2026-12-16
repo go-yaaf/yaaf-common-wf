@@ -259,11 +259,6 @@ export class App implements OnInit {
   protected readonly smtpContentTypes: string[] = ['text/plain', 'text/html'];
 
   // PrimeNG Select / SelectButton options
-  protected readonly triggerOptions = [
-    { label: 'Start (Manual)', value: TRIGGER_TYPE.MANUAL },
-    { label: 'Change (Entity)', value: TRIGGER_TYPE.ENTITY_CHANGE },
-    { label: 'Time (Schedule)', value: TRIGGER_TYPE.TIME },
-  ];
   protected readonly scheduleModeOptions = [
     { label: 'Cron', value: 'cron' },
     { label: 'Interval', value: 'interval' },
@@ -272,19 +267,6 @@ export class App implements OnInit {
     { label: 'ALL (Wait All)', value: 'ALL' },
     { label: 'ANY (First Ready)', value: 'ANY' },
   ];
-  protected readonly taskSelectOptions = computed(() => {
-    const currentTask = this.selectedStep()?.task;
-    const filtered = this.availableTasks().filter(
-      (name) => !name.startsWith('demo.') && (!name.startsWith('notify.') || name === currentTask),
-    );
-    return this.sortTaskNames(filtered).map((t) => ({
-      label: this.taskDisplayLabel(t),
-      value: t,
-    }));
-  });
-  protected readonly startStepOptions = computed(() =>
-    this.workflow().steps.map((s) => ({ label: s.name || s.id, value: s.id })),
-  );
 
   // Open workflow dialog, template gallery dialog & New dropdown menu state
   protected readonly openDialogVisible = signal<boolean>(false);
@@ -448,10 +430,7 @@ export class App implements OnInit {
           ? rawDef['name'].trim()
           : baseFileName || id;
       const initStep = steps.find((s) => s.type === STEP_TYPE.INITIAL);
-      const startStepId =
-        typeof rawDef['startStepId'] === 'string' && rawDef['startStepId'].trim()
-          ? rawDef['startStepId'].trim()
-          : initStep?.id ?? steps[0]?.id ?? '';
+      const startStepId = initStep?.id ?? '';
 
       const rawConfig = rawDef['config'];
       let config: StringTuple[] = [];
@@ -545,6 +524,7 @@ export class App implements OnInit {
     const copy: WorkflowDefinition = structuredClone(def);
     copy.version = copy.version?.trim() || '1.0';
     copy.steps = copy.steps ?? [];
+    copy.startStepId = this.resolveInitialStepId(copy.steps);
     copy.transitions = copy.transitions ?? [];
 
     const savedLayout = (copy.props?.['layout'] as Record<string, NodePosition> | undefined) ?? {};
@@ -622,6 +602,7 @@ export class App implements OnInit {
         const nextCfg = this.defaultTriggerConfig(nextTrigger);
         this.workflow.update((cur) => ({
           ...cur,
+          startStepId: existingInit.id,
           steps: cur.steps.map((s) =>
             s.id === existingInit.id
               ? { ...s, name: triggerTypeLabel(nextTrigger), trigger: nextTrigger, config: nextCfg }
@@ -680,6 +661,12 @@ export class App implements OnInit {
             ...(item.task === 'ai.prompt'
               ? { aiConfig: this.defaultAiConfig() }
               : {}),
+            ...(item.task === 'json.map'
+              ? { config: { mapping: {}, includeUnmapped: false } }
+              : {}),
+            ...(item.task === 'template.render'
+              ? { config: { format: 'text', outputField: 'rendered', parseJson: false, template: '' } }
+              : {}),
           }
         : {}),
       ...(item.type === STEP_TYPE.FORK ? { failFast: true } : {}),
@@ -688,7 +675,8 @@ export class App implements OnInit {
 
     const nextWf: WorkflowDefinition = {
       ...wf,
-      startStepId: item.type === STEP_TYPE.INITIAL ? newStep.id : wf.startStepId || newStep.id,
+      startStepId:
+        item.type === STEP_TYPE.INITIAL ? newStep.id : this.resolveInitialStepId(wf.steps),
       steps: [...wf.steps, newStep],
     };
     this.workflow.set(nextWf);
@@ -713,15 +701,6 @@ export class App implements OnInit {
       default:
         return { description: '', allowedRoles: '', sampleInput: '{}' };
     }
-  }
-
-  protected updateTriggerType(raw: number): void {
-    const trigger = raw as TriggerTypeCode;
-    const step = this.selectedStep();
-    if (!step) return;
-    const nextCfg = this.defaultTriggerConfig(trigger);
-    this.updateSelectedStep({ trigger, config: nextCfg });
-    this.stepConfigText.set(JSON.stringify(nextCfg, null, 2));
   }
 
   protected getStepCfgString(step: StepDefinition, key: string, fallback = ''): string {
@@ -824,7 +803,9 @@ export class App implements OnInit {
         step.task === 'mq.publish' ||
         step.task === 'db.query' ||
         step.task === 'cache.op' ||
-        step.task === 'ai.prompt')
+        step.task === 'ai.prompt' ||
+        step.task === 'json.map' ||
+        step.task === 'template.render')
     );
   }
 
@@ -905,40 +886,6 @@ export class App implements OnInit {
       jsonResponse: false,
       timeoutSec: 60,
     };
-  }
-
-  protected onStepTaskChange(taskName: string): void {
-    const step = this.selectedStep();
-    if (!step) return;
-    if (taskName === 'http.request' && !step.httpConfig) {
-      this.updateSelectedStep({ task: taskName, httpConfig: this.defaultHttpConfig() });
-      this.httpHeaderRows.set([]);
-      return;
-    }
-    if (taskName === 'smtp.send' && !step.smtpConfig) {
-      this.updateSelectedStep({ task: taskName, smtpConfig: this.defaultSmtpConfig() });
-      this.smtpToText.set('');
-      this.smtpCcText.set('');
-      this.smtpBccText.set('');
-      return;
-    }
-    if (taskName === 'mq.publish' && !step.messagingConfig) {
-      this.updateSelectedStep({ task: taskName, messagingConfig: this.defaultMessagingConfig() });
-      return;
-    }
-    if (taskName === 'db.query' && !step.dbConfig) {
-      this.updateSelectedStep({ task: taskName, dbConfig: this.defaultDbConfig() });
-      return;
-    }
-    if (taskName === 'cache.op' && !step.cacheConfig) {
-      this.updateSelectedStep({ task: taskName, cacheConfig: this.defaultCacheConfig() });
-      return;
-    }
-    if (taskName === 'ai.prompt' && !step.aiConfig) {
-      this.updateSelectedStep({ task: taskName, aiConfig: this.defaultAiConfig() });
-      return;
-    }
-    this.updateSelectedStep({ task: taskName });
   }
 
   protected onTaskConfigJsonModal(req: TaskConfigJsonModalRequest): void {
@@ -1159,11 +1106,6 @@ export class App implements OnInit {
     );
   }
 
-  protected setAsStartStep(stepId: string): void {
-    this.workflow.update((wf) => ({ ...wf, startStepId: stepId }));
-    this.showToast('info', `Start step set to "${stepId}".`);
-  }
-
   protected deleteSelectedStep(): void {
     const id = this.selectedStepId();
     if (!id) return;
@@ -1175,7 +1117,7 @@ export class App implements OnInit {
     this.workflow.update((wf) => {
       const steps = wf.steps.filter((s) => s.id !== id);
       const transitions = (wf.transitions ?? []).filter((t) => t.from !== id && t.to !== id);
-      const startStepId = wf.startStepId === id ? (steps[0]?.id ?? '') : wf.startStepId;
+      const startStepId = this.resolveInitialStepId(steps);
       return { ...wf, steps, transitions, startStepId };
     });
     this.breakpoints.update((bps) => bps.filter((bp) => bp !== id));
@@ -1637,9 +1579,14 @@ export class App implements OnInit {
 
   // endregion
 
+  private resolveInitialStepId(steps: StepDefinition[]): string {
+    return steps.find((s) => s.type === STEP_TYPE.INITIAL)?.id ?? '';
+  }
+
   private buildPayloadForSave(): WorkflowDefinition {
     const wf = structuredClone(this.workflow());
     wf.version = wf.version?.trim() || '1.0';
+    wf.startStepId = this.resolveInitialStepId(wf.steps);
     wf.props = { ...(wf.props ?? {}), layout: this.positions() };
     return wf;
   }
@@ -1668,7 +1615,7 @@ export class App implements OnInit {
     }
 
     const level = new Map<string, number>();
-    const start = def.startStepId || def.steps[0].id;
+    const start = this.resolveInitialStepId(def.steps) || def.startStepId || def.steps[0].id;
     const queue: string[] = [start];
     level.set(start, 0);
 

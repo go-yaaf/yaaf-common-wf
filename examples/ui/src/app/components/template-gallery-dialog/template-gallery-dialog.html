@@ -86,6 +86,19 @@
                 <h3 class="tpl-title">{{ tpl.name }}</h3>
                 <p class="tpl-summary">{{ tpl.description || 'No description provided.' }}</p>
 
+                @if (!hasImageError(tpl.id)) {
+                  <div class="tpl-logo-wrap">
+                    <img
+                      class="tpl-logo-img"
+                      [src]="templateImageUrl(tpl.id)"
+                      [alt]="tpl.name"
+                      width="138"
+                      loading="lazy"
+                      (error)="markImageMissing(tpl.id)"
+                    />
+                  </div>
+                }
+
                 <div class="tpl-section">
                   <div class="tpl-section-label">Variables (config.XXX)</div>
                   <div class="tpl-vars">
@@ -115,6 +128,18 @@
           <div class="tpl-list">
             @for (tpl of items; track tpl.id) {
               <article class="tpl-list-row">
+                @if (!hasImageError(tpl.id)) {
+                  <div class="tpl-list-logo">
+                    <img
+                      class="tpl-logo-img"
+                      [src]="templateImageUrl(tpl.id)"
+                      [alt]="tpl.name"
+                      width="138"
+                      loading="lazy"
+                      (error)="markImageMissing(tpl.id)"
+                    />
+                  </div>
+                }
                 <div class="tpl-list-main">
                   <div class="tpl-list-title-row">
                     <h3 class="tpl-title">{{ tpl.name }}</h3>

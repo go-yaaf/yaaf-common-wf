@@ -1,0 +1,109 @@
+{
+  "id": "checkpoint-quantum",
+  "name": "Check Point Quantum (Management API)",
+  "version": "1.0",
+  "description": "Session-based Check Point R81/R82 Management API workflow. Authenticates to obtain a session token, creates a blocked-IP host object in the specified group, publishes the changes (required by Check Point), and logs out. The blocked-IP group must already exist on the management server.",
+  "category": "Action",
+  "vendor": "checkpoint",
+  "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "management_ip", "value": "" },
+    { "key": "username", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "group_name", "value": "Blocked_IP_Group" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Block a device IP on Check Point Quantum",
+        "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}"
+      },
+      "setContext": {
+        "device": "$.device"
+      }
+    },
+    {
+      "id": "login",
+      "name": "Login",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/web_api/login",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"user\":\"{{config.username}}\",\"password\":\"{{config.password}}\"}",
+        "failOnErrorStatus": true
+      },
+      "setContext": {
+        "sid": "$.body.sid"
+      }
+    },
+    {
+      "id": "add-host",
+      "name": "Add Host - Block IP",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/web_api/add-host",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-chkp-sid": "{{ctx.sid}}"
+        },
+        "body": "{\"name\":\"BLOCKED_{{ctx.device.ip}}\",\"ip-address\":\"{{ctx.device.ip}}\",\"groups\":[\"{{config.group_name}}\"],\"comments\":\"Automatic block from integration system\",\"ignore-warnings\":true}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "publish",
+      "name": "Publish",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/web_api/publish",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-chkp-sid": "{{ctx.sid}}"
+        },
+        "body": "{}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "logout",
+      "name": "Logout",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.management_ip}}/web_api/logout",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-chkp-sid": "{{ctx.sid}}"
+        },
+        "body": "{}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "login" },
+    { "from": "login", "to": "add-host" },
+    { "from": "add-host", "to": "publish" },
+    { "from": "publish", "to": "logout" },
+    { "from": "logout", "to": "end" }
+  ]
+}

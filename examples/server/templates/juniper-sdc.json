@@ -1,0 +1,73 @@
+{
+  "id": "juniper-sdc",
+  "name": "Juniper Security Director Cloud (REST API)",
+  "version": "1.0",
+  "description": "API-key-based Juniper Security Director Cloud workflow. Creates a blocked-IP address object in the global address management database, then triggers a Publish & Update task to push the staged change to the configured SRX firewall devices. The API key must be generated in the Security Director Cloud portal. The base URL can be overridden for on-premise Security Director deployments.",
+  "category": "Action",
+  "vendor": "juniper",
+  "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "api_key", "value": "" },
+    { "key": "policy_id", "value": "" },
+    { "key": "device_id", "value": "" },
+    { "key": "base_url", "value": "https://api.juniper.net" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Block a device IP on Juniper Security Director Cloud",
+        "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}"
+      },
+      "setContext": {
+        "device": "$.device"
+      }
+    },
+    {
+      "id": "create-address",
+      "name": "Create Address Object - Block IP",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.base_url}}/sd/v1/address-management/addresses",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-API-KEY": "{{config.api_key}}"
+        },
+        "body": "{\"address\":{\"name\":\"BLOCKED_{{ctx.device.ip}}\",\"address-type\":\"IPADDRESS\",\"ip-address\":\"{{ctx.device.ip}}\",\"description\":\"Automatic block from integration system\",\"is-ipv6\":false}}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "publish-update",
+      "name": "Publish and Update to Devices",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.base_url}}/sd/v1/policy-management/publish",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-API-KEY": "{{config.api_key}}"
+        },
+        "body": "{\"publish\":{\"policy-ids\":[\"{{config.policy_id}}\"],\"device-ids\":[\"{{config.device_id}}\"]}}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "create-address" },
+    { "from": "create-address", "to": "publish-update" },
+    { "from": "publish-update", "to": "end" }
+  ]
+}

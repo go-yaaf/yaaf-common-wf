@@ -2,8 +2,10 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
   output,
+  signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -95,10 +97,42 @@ export class TaskConfigEditorComponent {
     { label: 'Ollama (Local)', value: 'ollama' },
   ];
 
+  protected readonly templateFormatOptions: { label: string; value: 'text' | 'html' }[] = [
+    { label: 'Text', value: 'text' },
+    { label: 'HTML', value: 'html' },
+  ];
+
   protected readonly messagingHeaders = computed<{ key: string; value: string }[]>(() => {
     const hdrs = this.step().messagingConfig?.headers ?? {};
     return Object.entries(hdrs).map(([key, value]) => ({ key, value }));
   });
+
+  protected readonly mapRows = signal<{ key: string; value: string }[]>([]);
+  private lastMapStepId = '';
+  private lastSerializedMapping = '';
+
+  constructor() {
+    effect(() => {
+      const s = this.step();
+      if (s.task !== 'json.map') {
+        this.lastMapStepId = s.id;
+        this.lastSerializedMapping = '';
+        return;
+      }
+      const mappingObj = this.extractMappingObject(s.config?.['mapping']);
+      const serialized = JSON.stringify(mappingObj);
+      if (s.id !== this.lastMapStepId || serialized !== this.lastSerializedMapping) {
+        this.lastMapStepId = s.id;
+        this.lastSerializedMapping = serialized;
+        this.mapRows.set(
+          Object.entries(mappingObj).map(([key, val]) => ({
+            key,
+            value: this.formatMapValue(val),
+          })),
+        );
+      }
+    });
+  }
 
   // region Messaging Config ----------------------------------------------------------------------
 
@@ -242,6 +276,175 @@ export class TaskConfigEditorComponent {
       default:
         return 'gpt-4o-mini';
     }
+  }
+
+  // endregion
+
+  // region JSON MAP Config -----------------------------------------------------------------------
+
+  protected isMapIncludeUnmapped(): boolean {
+    return Boolean(this.step().config?.['includeUnmapped']);
+  }
+
+  protected updateMapIncludeUnmapped(checked: boolean): void {
+    this.stepPatch.emit({
+      config: {
+        ...(this.step().config ?? {}),
+        mapping: this.currentMappingObject(),
+        includeUnmapped: checked,
+      },
+    });
+  }
+
+  protected addMapRow(): void {
+    this.mapRows.update((rows) => [...rows, { key: '', value: '' }]);
+  }
+
+  protected updateMapRow(index: number, field: 'key' | 'value', val: string): void {
+    const nextRows = this.mapRows().map((row, i) =>
+      i === index ? { ...row, [field]: val } : row,
+    );
+    this.mapRows.set(nextRows);
+    this.syncMapRows(nextRows);
+  }
+
+  protected removeMapRow(index: number): void {
+    const nextRows = this.mapRows().filter((_, i) => i !== index);
+    this.mapRows.set(nextRows);
+    this.syncMapRows(nextRows);
+  }
+
+  protected openMapJsonEditor(): void {
+    const s = this.step();
+    this.openJsonModal.emit({
+      title: `Field Mappings — ${s.id}`,
+      value: JSON.stringify(this.currentMappingObject(), null, 2),
+      rootObjectOnly: true,
+      allowUnquoted: true,
+      onSave: (val) => {
+        try {
+          const parsed = val.trim() ? JSON.parse(val) : {};
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const mappingObj = parsed as Record<string, unknown>;
+            this.lastSerializedMapping = JSON.stringify(mappingObj);
+            this.mapRows.set(
+              Object.entries(mappingObj).map(([key, v]) => ({
+                key,
+                value: this.formatMapValue(v),
+              })),
+            );
+            this.stepPatch.emit({
+              config: {
+                ...(this.step().config ?? {}),
+                mapping: mappingObj,
+              },
+            });
+          }
+        } catch {
+          // Ignore invalid JSON; dialog validates before save
+        }
+      },
+    });
+  }
+
+  private extractMappingObject(raw: unknown): Record<string, unknown> {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+    return {};
+  }
+
+  private currentMappingObject(): Record<string, unknown> {
+    return this.extractMappingObject(this.step().config?.['mapping']);
+  }
+
+  private syncMapRows(rows: { key: string; value: string }[]): void {
+    const mapping: Record<string, unknown> = {};
+    for (const row of rows) {
+      const k = row.key.trim();
+      if (k) {
+        mapping[k] = this.parseMapValue(row.value);
+      }
+    }
+    this.lastSerializedMapping = JSON.stringify(mapping);
+    this.stepPatch.emit({
+      config: {
+        ...(this.step().config ?? {}),
+        mapping,
+      },
+    });
+  }
+
+  private formatMapValue(val: unknown): string {
+    if (typeof val === 'string') return val;
+    if (val === undefined) return '';
+    return JSON.stringify(val);
+  }
+
+  private parseMapValue(raw: string): unknown {
+    const trimmed = raw.trim();
+    if (trimmed === 'true') return true;
+    if (trimmed === 'false') return false;
+    if (trimmed === 'null') return null;
+    if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+      return Number(trimmed);
+    }
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  }
+
+  // endregion
+
+  // region Template Render Config ----------------------------------------------------------------
+
+  protected getTemplateFormat(): 'text' | 'html' {
+    return String(this.step().config?.['format'] ?? '').toLowerCase() === 'html' ? 'html' : 'text';
+  }
+
+  protected getTemplateOutputField(): string {
+    const val = this.step().config?.['outputField'];
+    return typeof val === 'string' ? val : 'rendered';
+  }
+
+  protected isTemplateParseJson(): boolean {
+    return Boolean(this.step().config?.['parseJson']);
+  }
+
+  protected getTemplateBody(): string {
+    const val = this.step().config?.['template'];
+    return typeof val === 'string' ? val : '';
+  }
+
+  protected updateTemplateConfigField(
+    key: 'template' | 'format' | 'parseJson' | 'outputField',
+    value: unknown,
+  ): void {
+    this.stepPatch.emit({
+      config: {
+        ...(this.step().config ?? {}),
+        [key]: value,
+      },
+    });
+  }
+
+  protected openTemplateJsonEditor(): void {
+    const s = this.step();
+    this.openJsonModal.emit({
+      title: `Template JSON — ${s.id}`,
+      value: this.getTemplateBody() || '{}',
+      rootObjectOnly: false,
+      allowUnquoted: true,
+      onSave: (val) => this.updateTemplateConfigField('template', val),
+    });
   }
 
   // endregion

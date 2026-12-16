@@ -241,7 +241,7 @@ func parseCronAtom(raw string, minVal, maxVal int, aliases map[string]int) (int,
 // scheduler to deduplicate scheduled fires across multiple Engine instances.
 func WithDataCache(cache database.IDataCache) EngineOption {
 	return func(e *Engine) {
-		if cache != nil {
+		if isConcreteNonNil(cache) {
 			e.cache = cache
 		}
 	}

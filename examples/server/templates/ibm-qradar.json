@@ -1,0 +1,55 @@
+{
+  "id": "ibm-qradar",
+  "name": "IBM QRadar (HTTP Receiver)",
+  "version": "1.0",
+  "description": "Injects a security alert as a structured JSON event into IBM QRadar via the HTTP Receiver log source. The event enters QRadar's monitoring pipeline and is promoted to a Notable Event by a DSM mapping rule. Requires an Authorized Service Token and a pre-configured HTTP Receiver log source in the QRadar Admin tab.",
+  "category": "Event",
+  "vendor": "ibm",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "qradar_ip", "value": "" },
+    { "key": "sec_token", "value": "" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Send a security alert event to IBM QRadar",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event"
+      }
+    },
+    {
+      "id": "send-event",
+      "name": "Send Event",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.qradar_ip}}/event_receiver/event",
+        "headers": {
+          "Content-Type": "application/json",
+          "SEC": "{{config.sec_token}}"
+        },
+        "body": "{\"EventID\":\"{{ctx.event.type}}\",\"Status\":\"{{ctx.event.severity}}\",\"Source_IP\":\"{{ctx.event.sourceIp}}\",\"Target_IP\":\"{{ctx.event.targetIp}}\",\"SIM_ID\":\"{{ctx.device.externalId}}\",\"DeviceID\":\"{{ctx.device.id}}\",\"AccountID\":\"{{ctx.event.accountId}}\",\"AlertID\":\"{{ctx.event.alertId}}\",\"Severity\":{{ctx.event.severity}},\"Category\":\"{{ctx.event.category}}\",\"Country\":\"{{ctx.device.country}}\",\"Operator\":\"{{ctx.device.operator}}\",\"Time\":\"{{ctx.event.startTime}}\",\"DeviceStatus\":\"{{ctx.device.status}}\",\"Description\":\"Anomalous activity detected on device {{ctx.device.externalId}} ({{ctx.event.sourceIp}}). Alert: {{ctx.event.type}}\"}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "send-event" },
+    { "from": "send-event", "to": "end" }
+  ]
+}

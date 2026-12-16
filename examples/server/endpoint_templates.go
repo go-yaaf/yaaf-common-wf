@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	yaafrest "github.com/go-yaaf/yaaf-common/rest"
@@ -28,6 +29,7 @@ func (h *TemplatesEndpoint) RestEntries() []RestEntry {
 	return []RestEntry{
 		{Method: http.MethodGet, Path: "", Handler: h.list},
 		{Method: http.MethodPost, Path: "", Handler: h.create},
+		{Method: http.MethodGet, Path: "/{id}/image", Handler: h.image},
 		{Method: http.MethodGet, Path: "/{id}", Handler: h.get},
 		{Method: http.MethodPut, Path: "/{id}", Handler: h.update},
 		{Method: http.MethodDelete, Path: "/{id}", Handler: h.delete},
@@ -73,6 +75,22 @@ func (h *TemplatesEndpoint) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, yaafrest.NewEntityResponse(tmpl))
+}
+
+// Get the embedded image for a workflow template by ID
+// @Http: GET /api/v1/templates/{id}/image
+// @PathParam: id | string | workflow template ID
+func (h *TemplatesEndpoint) image(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	data, contentType, ok := loadEmbeddedTemplateImage(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Errorf("template image not found for %q", id))
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 // Create a new workflow template

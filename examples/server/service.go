@@ -122,9 +122,10 @@ func (s *WorkflowService) DeleteDefinition(ctx context.Context, id string) error
 	return s.store.DeleteDefinition(ctx, id)
 }
 
-// ValidateDefinition checks structural integrity and whether all referenced tasks are registered.
+// ValidateDefinition checks structural integrity and whether all referenced tasks are registered
+// and have any required concrete dependencies injected.
 func (s *WorkflowService) ValidateDefinition(def *model.WorkflowDefinition) error {
-	return workflow.ValidateDefinitionTasks(def, s.registry)
+	return s.engine.ValidateDefinition(def)
 }
 
 // endregion
@@ -362,10 +363,10 @@ type TaskCatalog struct {
 	TemplateCategories []string       `json:"templateCategories"`
 }
 
-// GetCatalog returns registered tasks and enum code mappings.
+// GetCatalog returns available tasks (filtered by engine dependencies) and enum code mappings.
 func (s *WorkflowService) GetCatalog() TaskCatalog {
 	return TaskCatalog{
-		Tasks: s.registry.List(),
+		Tasks: s.engine.AvailableTasks(),
 		StepTypes: map[string]int{
 			"TASK":    model.StepTypeCodes.TASK,
 			"FORK":    model.StepTypeCodes.FORK,

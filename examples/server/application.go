@@ -13,27 +13,23 @@ import (
 
 	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/tasks"
-	aitask "github.com/go-yaaf/yaaf-common-wf/tasks/ai"
-	cachetask "github.com/go-yaaf/yaaf-common-wf/tasks/cache"
-	dbtask "github.com/go-yaaf/yaaf-common-wf/tasks/database"
-	httptask "github.com/go-yaaf/yaaf-common-wf/tasks/http"
-	"github.com/go-yaaf/yaaf-common-wf/tasks/jsonmap"
-	messagingtask "github.com/go-yaaf/yaaf-common-wf/tasks/messaging"
-	"github.com/go-yaaf/yaaf-common-wf/tasks/notify"
-	smtptask "github.com/go-yaaf/yaaf-common-wf/tasks/smtp"
-	templatetask "github.com/go-yaaf/yaaf-common-wf/tasks/template"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
 // Application hosts the configured IDatabase, workflow engine, service layer, and REST server.
 type Application struct {
-	db      database.IDatabase
-	cache   database.IDataCache
-	bus     messaging.IMessageBus
-	store   *yaafdb.Store
-	engine  *workflow.Engine
-	service *WorkflowService
-	server  *RestServer
+	db           database.IDatabase
+	bus          messaging.IMessageBus
+	taskDB       database.IDatabase
+	taskBus      messaging.IMessageBus
+	taskCache    database.IDataCache
+	ownTaskDB    bool
+	ownTaskBus   bool
+	ownTaskCache bool
+	store        *yaafdb.Store
+	engine       *workflow.Engine
+	service      *WorkflowService
+	server       *RestServer
 }
 
 // NewApplication wires all server components using an in-memory IDatabase and seeds starter data (API only).
@@ -51,51 +47,84 @@ func NewApplicationWithUI(uiDir string) (*Application, error) {
 	})
 }
 
-// NewApplicationWithConfig wires database, optional cache/messaging adapters, store, workflow engine,
+// NewApplicationWithConfig wires database, optional cache/messaging/task adapters, store, workflow engine,
 // task catalog, optional starter seeding, and REST/static UI server.
 func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 	var (
-		bus   messaging.IMessageBus
-		cache database.IDataCache
-		db    database.IDatabase
-		err   error
+		triggerBus   messaging.IMessageBus
+		db           database.IDatabase
+		taskDB       database.IDatabase
+		taskBus      messaging.IMessageBus
+		taskCache    database.IDataCache
+		ownTaskDB    bool
+		ownTaskBus   bool
+		ownTaskCache bool
+		err          error
 	)
 
 	cleanup := func() {
+		if ownTaskDB && taskDB != nil {
+			_ = taskDB.Close()
+		}
+		if ownTaskCache && taskCache != nil {
+			_ = taskCache.Close()
+		}
+		if ownTaskBus && taskBus != nil {
+			_ = taskBus.Close()
+		}
 		if db != nil {
 			_ = db.Close()
 		}
-		if cache != nil {
-			_ = cache.Close()
-		}
-		if bus != nil {
-			_ = bus.Close()
+		if triggerBus != nil {
+			_ = triggerBus.Close()
 		}
 	}
 
-	if cfg.MessagingURI != "" {
-		bus, err = initMessageBus(cfg.MessagingURI)
+	if cfg.TaskMessageBus != nil {
+		taskBus = cfg.TaskMessageBus
+	} else if strings.TrimSpace(cfg.MessagingURI) != "" {
+		taskBus, err = initMessageBus(cfg.MessagingURI)
 		if err != nil {
 			cleanup()
 			return nil, err
 		}
+		ownTaskBus = true
+	}
+
+	// Engine trigger/DB-notification bus: reuse taskBus when available, otherwise use an internal in-memory bus.
+	if taskBus != nil {
+		triggerBus = taskBus
 	} else {
-		bus, err = messaging.NewInMemoryMessageBus()
+		triggerBus, err = messaging.NewInMemoryMessageBus()
 		if err != nil {
 			cleanup()
 			return nil, err
 		}
 	}
 
-	if cfg.DataCacheURI != "" {
-		cache, err = initDataCache(cfg.DataCacheURI)
+	if cfg.TaskDataCache != nil {
+		taskCache = cfg.TaskDataCache
+	} else if strings.TrimSpace(cfg.DataCacheURI) != "" {
+		taskCache, err = initDataCache(cfg.DataCacheURI)
 		if err != nil {
 			cleanup()
 			return nil, err
 		}
+		ownTaskCache = true
 	}
 
-	db, err = initDatabase(cfg.DatabaseURI, bus)
+	if cfg.TaskDatabase != nil {
+		taskDB = cfg.TaskDatabase
+	} else if strings.TrimSpace(cfg.TaskDatabaseURI) != "" {
+		taskDB, err = initDatabase(cfg.TaskDatabaseURI, taskBus)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		ownTaskDB = true
+	}
+
+	db, err = initDatabase(cfg.DatabaseURI, triggerBus)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -116,16 +145,22 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 	}
 
 	reg := workflow.NewTaskRegistry()
-	if err := registerServerTasks(reg, db, cache, bus); err != nil {
+	if err := tasks.RegisterAll(reg); err != nil {
 		cleanup()
 		return nil, err
 	}
 
 	engineOpts := []workflow.EngineOption{
-		workflow.WithMessageBus(bus),
+		workflow.WithMessageBus(triggerBus),
 	}
-	if cache != nil {
-		engineOpts = append(engineOpts, workflow.WithDataCache(cache))
+	if taskCache != nil {
+		engineOpts = append(engineOpts, workflow.WithDataCache(taskCache), workflow.WithTaskDataCache(taskCache))
+	}
+	if taskDB != nil {
+		engineOpts = append(engineOpts, workflow.WithTaskDatabase(taskDB))
+	}
+	if taskBus != nil {
+		engineOpts = append(engineOpts, workflow.WithTaskMessageBus(taskBus))
 	}
 	if cfg.ShardKey != "" {
 		engineOpts = append(engineOpts, workflow.WithTriggerShardKey(cfg.ShardKey))
@@ -168,14 +203,24 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 		NewDebugEndpoint(svc),
 	).MountStaticUI(cfg.UIDir)
 
+	var ownedTriggerBus messaging.IMessageBus
+	if !ownTaskBus && taskBus == nil {
+		ownedTriggerBus = triggerBus
+	}
+
 	return &Application{
-		db:      db,
-		cache:   cache,
-		bus:     bus,
-		store:   wfStore,
-		engine:  engine,
-		service: svc,
-		server:  restSrv,
+		db:           db,
+		bus:          ownedTriggerBus,
+		taskDB:       taskDB,
+		taskBus:      taskBus,
+		taskCache:    taskCache,
+		ownTaskDB:    ownTaskDB,
+		ownTaskBus:   ownTaskBus,
+		ownTaskCache: ownTaskCache,
+		store:        wfStore,
+		engine:       engine,
+		service:      svc,
+		server:       restSrv,
 	}, nil
 }
 
@@ -214,8 +259,12 @@ func initDatabase(uri string, bus messaging.IMessageBus) (database.IDatabase, er
 func initDataCache(uri string) (database.IDataCache, error) {
 	trimmed := strings.TrimSpace(uri)
 	lower := strings.ToLower(trimmed)
+	if lower == "memory" || lower == "inmemory" {
+		logger.Info("Using in-memory TaskDataCache")
+		return database.NewInMemoryDataCache()
+	}
 	if !strings.HasPrefix(lower, "redis://") && !strings.HasPrefix(lower, "rediss://") {
-		return nil, fmt.Errorf("unsupported DATACACHE_URI scheme for %q (expected redis:// or rediss://)", redactURI(trimmed))
+		return nil, fmt.Errorf("unsupported DATACACHE_URI scheme for %q (expected redis://, rediss://, or memory)", redactURI(trimmed))
 	}
 	logger.Info("Connecting to Redis data cache: %s", redactURI(trimmed))
 	cache, err := facilities.NewRedisDataCache(trimmed)
@@ -232,8 +281,12 @@ func initDataCache(uri string) (database.IDataCache, error) {
 func initMessageBus(uri string) (messaging.IMessageBus, error) {
 	trimmed := strings.TrimSpace(uri)
 	lower := strings.ToLower(trimmed)
+	if lower == "memory" || lower == "inmemory" {
+		logger.Info("Using in-memory TaskMessageBus")
+		return messaging.NewInMemoryMessageBus()
+	}
 	if !strings.HasPrefix(lower, "redis://") && !strings.HasPrefix(lower, "rediss://") {
-		return nil, fmt.Errorf("unsupported MESSAGING_URI scheme for %q (expected redis:// or rediss://)", redactURI(trimmed))
+		return nil, fmt.Errorf("unsupported MESSAGING_URI scheme for %q (expected redis://, rediss://, or memory)", redactURI(trimmed))
 	}
 	logger.Info("Connecting to Redis message bus: %s", redactURI(trimmed))
 	bus, err := facilities.NewRedisMessageBus(trimmed)
@@ -245,41 +298,6 @@ func initMessageBus(uri string) (messaging.IMessageBus, error) {
 		return nil, fmt.Errorf("ping redis message bus: %w", err)
 	}
 	return bus, nil
-}
-
-func registerServerTasks(reg *workflow.TaskRegistry, db database.IDatabase, cache database.IDataCache, bus messaging.IMessageBus) error {
-	mqTask := messagingtask.Task
-	if bus != nil {
-		mqTask = messagingtask.New(bus)
-	}
-	dbTask := dbtask.New(db)
-	cacheTask := cachetask.Task
-	if cache != nil {
-		cacheTask = cachetask.New(cache)
-	}
-
-	entries := []struct {
-		name string
-		fn   workflow.TaskFunc
-	}{
-		{tasks.TaskHTTP, httptask.Task},
-		{tasks.TaskSMTP, smtptask.Task},
-		{tasks.TaskMessaging, mqTask},
-		{tasks.TaskDatabase, dbTask},
-		{tasks.TaskCache, cacheTask},
-		{tasks.TaskAI, aitask.Task},
-		{tasks.TaskJSONMap, jsonmap.Task},
-		{tasks.TaskTemplate, templatetask.Task},
-		{tasks.TaskWebhook, notify.WebhookTask},
-		{tasks.TaskSlack, notify.SlackTask},
-		{tasks.TaskTeams, notify.TeamsTask},
-	}
-	for _, e := range entries {
-		if err := reg.Register(e.name, e.fn); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Start starts the REST server on the given port.
@@ -294,13 +312,23 @@ func (app *Application) Close(ctx context.Context) error {
 	app.engine.CancelAll()
 	_ = app.server.Shutdown(ctx)
 	var firstErr error
-	if app.db != nil {
-		if err := app.db.Close(); err != nil && firstErr == nil {
+	if app.ownTaskDB && app.taskDB != nil {
+		if err := app.taskDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	if app.cache != nil {
-		if err := app.cache.Close(); err != nil && firstErr == nil {
+	if app.ownTaskCache && app.taskCache != nil {
+		if err := app.taskCache.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if app.ownTaskBus && app.taskBus != nil {
+		if err := app.taskBus.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if app.db != nil {
+		if err := app.db.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

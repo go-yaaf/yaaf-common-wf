@@ -1,0 +1,57 @@
+{
+  "id": "elastic-security",
+  "name": "Elastic Security (Bulk API)",
+  "version": "1.0",
+  "description": "Indexes a security alert as an ECS-compliant document into Elastic Security via the Elasticsearch Bulk API. The event is routed to the configured data stream and surfaces in the Alerts dashboard when a matching Custom Query Rule (event.kind: alert) is active. Requires an API Key generated in Kibana > Stack Management > API Keys.",
+  "category": "Event",
+  "vendor": "elastic",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "elastic_url", "value": "" },
+    { "key": "api_key", "value": "" },
+    { "key": "index", "value": "logs-security_system-default" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Bulk index a security alert into Elastic Security",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event",
+        "user": "$.user"
+      }
+    },
+    {
+      "id": "bulk-index-event",
+      "name": "Bulk Index Event",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.elastic_url}}/_bulk",
+        "headers": {
+          "Authorization": "ApiKey {{config.api_key}}",
+          "Content-Type": "application/x-ndjson"
+        },
+        "body": "{\"create\":{\"_index\":\"{{config.index}}\"}}\n{\"@timestamp\":\"{{ctx.event.startTime}}\",\"event.kind\":\"alert\",\"event.category\":[\"network\"],\"event.type\":[\"info\"],\"event.action\":\"{{ctx.event.type}}\",\"event.severity\":{{ctx.event.severity}},\"message\":\"Alert: {{ctx.event.type}} on device {{ctx.device.externalId}} ({{ctx.event.sourceIp}})\",\"source.ip\":\"{{ctx.event.sourceIp}}\",\"destination.ip\":\"{{ctx.event.targetIp}}\",\"user.id\":\"{{ctx.device.externalId}}\",\"labels.deviceId\":\"{{ctx.device.id}}\",\"labels.accountId\":\"{{ctx.event.accountId}}\",\"labels.alertId\":\"{{ctx.event.alertId}}\",\"labels.eventCategory\":\"{{ctx.event.category}}\",\"labels.deviceCountry\":\"{{ctx.device.country}}\",\"labels.deviceOperator\":\"{{ctx.device.operator}}\",\"labels.deviceStatus\":\"{{ctx.device.status}}\",\"labels.apiClient\":\"{{ctx.user.apiClient}}\",\"rule.name\":\"Shield Edge: {{ctx.event.type}}\"}\n",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "bulk-index-event" },
+    { "from": "bulk-index-event", "to": "end" }
+  ]
+}

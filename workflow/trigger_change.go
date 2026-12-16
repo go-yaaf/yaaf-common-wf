@@ -18,7 +18,7 @@ import (
 // subscribe to entity mutation events (ENTITY-{table}-{key}) and auto-trigger workflows.
 func WithMessageBus(bus messaging.IMessageBus) EngineOption {
 	return func(e *Engine) {
-		if bus != nil {
+		if isConcreteNonNil(bus) {
 			e.bus = bus
 		}
 	}

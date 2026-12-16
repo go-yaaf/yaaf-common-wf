@@ -138,10 +138,6 @@
         (ngModelChange)="updateMessagingConfig({ payload: $event })"
       ></textarea>
     </div>
-
-    <div class="placeholder-hint">
-      Uses <code>IMessageBus</code> (Publish/Push). Placeholders: <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>.
-    </div>
   </div>
 } @else if (step().task === 'db.query') {
   <div class="task-config-card">
@@ -506,6 +502,157 @@
 
     <div class="placeholder-hint">
       Placeholders: <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>.
+    </div>
+  </div>
+} @else if (step().task === 'json.map') {
+  <div class="task-config-card">
+    <div class="group-label">MAP Configuration</div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <span class="field-label">Field Mappings</span>
+        <div>
+          <p-button
+            icon="pi pi-cog"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            severity="secondary"
+            pTooltip="Open JSON Editor"
+            tooltipPosition="left"
+            (onClick)="openMapJsonEditor()"
+          />
+          <p-button
+            label="Add"
+            icon="pi pi-plus"
+            [text]="true"
+            size="small"
+            (onClick)="addMapRow()"
+          />
+        </div>
+      </div>
+      @if (mapRows().length === 0) {
+        <div class="empty-hint">No field mappings configured.</div>
+      }
+      @for (row of mapRows(); track $index) {
+        <div class="kv-row">
+          <input
+            type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
+            placeholder="Target field"
+            [ngModel]="row.key"
+            (ngModelChange)="updateMapRow($index, 'key', $event)"
+          />
+          <input
+            type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
+            placeholder="$.path / ctx.X / config.X"
+            [ngModel]="row.value"
+            (ngModelChange)="updateMapRow($index, 'value', $event)"
+          />
+          <p-button
+            icon="pi pi-times"
+            severity="danger"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            pTooltip="Remove mapping"
+            (onClick)="removeMapRow($index)"
+          />
+        </div>
+      }
+      <div class="placeholder-hint">
+        Sources: <code>$</code>, <code>$.path</code>, <code>ctx.key</code>, <code>config.key</code>, or literals (numbers/booleans/JSON).
+      </div>
+    </div>
+
+    <div class="p-check-row field">
+      <p-checkbox
+        [binary]="true"
+        inputId="map-include-unmapped"
+        size="small"
+        [ngModel]="isMapIncludeUnmapped()"
+        (ngModelChange)="updateMapIncludeUnmapped($event)"
+      />
+      <label for="map-include-unmapped">Include unmapped fields (includeUnmapped)</label>
+    </div>
+  </div>
+} @else if (step().task === 'template.render') {
+  <div class="task-config-card">
+    <div class="group-label">Template Configuration</div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span class="field-label">Format</span>
+        <p-selectbutton
+          [options]="templateFormatOptions"
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          [allowEmpty]="false"
+          [ngModel]="getTemplateFormat()"
+          (ngModelChange)="updateTemplateConfigField('format', $event)"
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">Output Field</span>
+        <input
+          type="text"
+          pInputText
+          pSize="small"
+          [fluid]="true"
+          placeholder="rendered"
+          [disabled]="isTemplateParseJson()"
+          [ngModel]="getTemplateOutputField()"
+          (ngModelChange)="updateTemplateConfigField('outputField', $event)"
+        />
+      </div>
+    </div>
+
+    <div class="p-check-row field">
+      <p-checkbox
+        [binary]="true"
+        inputId="tmpl-parse-json"
+        size="small"
+        [ngModel]="isTemplateParseJson()"
+        (ngModelChange)="updateTemplateConfigField('parseJson', $event)"
+      />
+      <label for="tmpl-parse-json">Parse output as raw JSON (parseJson)</label>
+    </div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <span class="field-label">Template</span>
+        @if (isTemplateParseJson()) {
+          <p-button
+            icon="pi pi-cog"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            severity="secondary"
+            pTooltip="Open JSON Editor"
+            tooltipPosition="left"
+            (onClick)="openTemplateJsonEditor()"
+          />
+        }
+      </div>
+      <textarea
+        pTextarea
+        pSize="small"
+        [fluid]="true"
+        rows="5"
+        class="mono-area"
+        [placeholder]="'Hello {{.Input.name}}, count={{.Input.count}}'"
+        [ngModel]="getTemplateBody()"
+        (ngModelChange)="updateTemplateConfigField('template', $event)"
+      ></textarea>
+      <div class="placeholder-hint">
+        Go templates: <code>{{ '{{.Input.X}}' }}</code>, <code>{{ '{{.Context.X}}' }}</code>, <code>{{ '{{.Config.X}}' }}</code>, <code>{{ '{{range .Input.rows}}...{{end}}' }}</code> (and <code>{{ '{{ctx.X}}' }}</code> / <code>{{ '{{config.X}}' }}</code>).
+      </div>
     </div>
   </div>
 }

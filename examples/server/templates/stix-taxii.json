@@ -1,0 +1,59 @@
+{
+  "id": "stix-taxii",
+  "name": "STIX/TAXII Endpoint",
+  "version": "1.0",
+  "description": "Sends a security alert as a notable event to Splunk Enterprise Security via the HTTP Event Collector (HEC). The event is routed to the configured index and appears in the Incident Review dashboard. Requires an HEC token generated under Settings > Data Inputs > HTTP Event Collector in Splunk.",
+  "category": "Event",
+  "vendor": "splunk",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "splunk_url", "value": "" },
+    { "key": "hec_token", "value": "" },
+    { "key": "index", "value": "security_alerts" },
+    { "key": "sourcetype", "value": "Shield Edge:security_alert" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Send a security alert event to Splunk HEC",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event",
+        "user": "$.user"
+      }
+    },
+    {
+      "id": "send-event",
+      "name": "Send Event",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.splunk_url}}",
+        "headers": {
+          "Accept": "application/json",
+          "Authorization": "Splunk {{config.hec_token}}",
+          "Content-Type": "application/json"
+        },
+        "body": "{\"host\":\"Shield Edge\",\"source\":\"Shield Edge\",\"sourcetype\":\"{{config.sourcetype}}\",\"index\":\"{{config.index}}\",\"event\":{\"deviceId\":\"{{ctx.device.id}}\",\"externalId\":\"{{ctx.device.externalId}}\",\"status\":\"{{ctx.device.status}}\",\"country\":\"{{ctx.device.country}}\",\"operator\":\"{{ctx.device.operator}}\",\"apiClient\":\"{{ctx.user.apiClient}}\",\"time\":\"{{ctx.event.startTime}}\",\"severity\":\"{{ctx.event.severity}}\",\"alertId\":\"{{ctx.event.alertId}}\",\"accountId\":\"{{ctx.event.accountId}}\",\"sourceIp\":\"{{ctx.event.sourceIp}}\",\"targetIp\":\"{{ctx.event.targetIp}}\",\"eventType\":\"{{ctx.event.type}}\",\"eventCategory\":\"{{ctx.event.category}}\"}}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "send-event" },
+    { "from": "send-event", "to": "end" }
+  ]
+}

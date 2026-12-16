@@ -1,0 +1,86 @@
+{
+  "id": "palo-alto-panorama",
+  "name": "Palo Alto Panorama (REST API)",
+  "version": "1.0",
+  "description": "API-key-based Palo Alto Panorama workflow. Generates an API key from management credentials, creates a blocked-IP address object in the specified Device Group using the REST API, and commits-and-pushes the policy to all member firewalls via the XML API. The Device Group must already exist in Panorama.",
+  "category": "Action",
+  "vendor": "paloalto",
+  "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "panorama_ip", "value": "" },
+    { "key": "username", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "device_group", "value": "" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Block a device IP via Palo Alto Panorama",
+        "sampleInput": "{\"device\":{\"ip\":\"203.0.113.45\"}}"
+      },
+      "setContext": {
+        "device": "$.device"
+      }
+    },
+    {
+      "id": "generate-api-key",
+      "name": "Generate API Key",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "GET",
+        "endpoint": "https://{{config.panorama_ip}}/api/?type=keygen&user={{config.username}}&password={{config.password}}&output-format=json",
+        "failOnErrorStatus": true
+      },
+      "setContext": {
+        "api_key": "$.body.response.result.key"
+      }
+    },
+    {
+      "id": "add-address",
+      "name": "Add Address Object - Block IP",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.panorama_ip}}/restapi/v11.1/Objects/Addresses?location=device-group&device-group={{config.device_group}}&name=BLOCKED_{{ctx.device.ip}}",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-PAN-KEY": "{{ctx.api_key}}"
+        },
+        "body": "{\"entry\":[{\"@name\":\"BLOCKED_{{ctx.device.ip}}\",\"ip-netmask\":\"{{ctx.device.ip}}\",\"description\":\"Automatic block from integration system\"}]}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "commit-push",
+      "name": "Commit and Push to Device Group",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://{{config.panorama_ip}}/api/?type=commit&action=push&style=device-group&device-group={{config.device_group}}",
+        "headers": {
+          "X-PAN-KEY": "{{ctx.api_key}}"
+        },
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "generate-api-key" },
+    { "from": "generate-api-key", "to": "add-address" },
+    { "from": "add-address", "to": "commit-push" },
+    { "from": "commit-push", "to": "end" }
+  ]
+}

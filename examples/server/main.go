@@ -17,6 +17,9 @@ func main() {
 	port := flag.Int("port", cfg.Port, "HTTP port to listen on (env: PORT)")
 	uiDir := flag.String("ui-dir", cfg.UIDir, "Path to built Angular UI directory to serve on / (env: UI_DIR)")
 	dbURI := flag.String("db-uri", cfg.DatabaseURI, "Workflow database URI (e.g. postgresql://... or empty for in-memory; env: DATABASE_URI)")
+	taskDBURI := flag.String("task-db-uri", cfg.TaskDatabaseURI, "TaskDatabase URI for db.query tasks (env: TASK_DATABASE_URI)")
+	taskCacheURI := flag.String("task-cache-uri", cfg.DataCacheURI, "TaskDataCache URI for cache.op tasks (env: TASK_DATACACHE_URI / DATACACHE_URI)")
+	taskMQURI := flag.String("task-mq-uri", cfg.MessagingURI, "TaskMessageBus URI for mq.publish tasks (env: TASK_MESSAGING_URI / MESSAGING_URI)")
 	seed := flag.Bool("seed", cfg.SeedData, "Seed sample workflows and templates when absent (env: SEED_DATA)")
 	scheduler := flag.Bool("scheduler", cfg.EnableScheduler, "Enable built-in TIME workflow scheduler (env: SCHEDULER_ENABLED)")
 	flag.Parse()
@@ -24,6 +27,9 @@ func main() {
 	cfg.Port = *port
 	cfg.UIDir = *uiDir
 	cfg.DatabaseURI = *dbURI
+	cfg.TaskDatabaseURI = *taskDBURI
+	cfg.DataCacheURI = *taskCacheURI
+	cfg.MessagingURI = *taskMQURI
 	cfg.SeedData = *seed
 	cfg.EnableScheduler = *scheduler
 

@@ -121,6 +121,30 @@
   line-height: 1.45;
 }
 
+.tpl-logo-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+  padding: 6px 0;
+}
+
+.tpl-logo-img {
+  width: 138px;
+  max-width: 138px;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.tpl-list-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 138px;
+  flex-shrink: 0;
+}
+
 .tpl-section {
   display: flex;
   flex-direction: column;

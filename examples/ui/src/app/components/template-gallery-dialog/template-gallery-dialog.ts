@@ -56,6 +56,7 @@ export class TemplateGalleryDialogComponent {
   protected readonly searchQuery = signal<string>('');
   protected readonly selectedCategory = signal<string>('ALL');
   protected readonly layout = signal<'grid' | 'list'>('grid');
+  protected readonly missingImages = signal<Record<string, boolean>>({});
 
   protected readonly layoutOptions = [
     { label: 'Grid', value: 'grid' as const },
@@ -79,6 +80,7 @@ export class TemplateGalleryDialogComponent {
   protected refresh(): void {
     this.loading.set(true);
     this.errorMsg.set('');
+    this.missingImages.set({});
     this.api.listTemplates().subscribe({
       next: (list) => {
         this.templates.set(list ?? []);
@@ -143,6 +145,18 @@ export class TemplateGalleryDialogComponent {
       default:
         return 'Manual';
     }
+  }
+
+  protected templateImageUrl(id: string): string {
+    return this.api.getTemplateImageUrl(id);
+  }
+
+  protected hasImageError(id: string): boolean {
+    return Boolean(this.missingImages()[id]);
+  }
+
+  protected markImageMissing(id: string): void {
+    this.missingImages.update((cur) => (cur[id] ? cur : { ...cur, [id]: true }));
   }
 
   protected onUseTemplate(tpl: WorkflowTemplate): void {

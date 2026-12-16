@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-yaaf/yaaf-common/database"
+	"github.com/go-yaaf/yaaf-common/messaging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -708,4 +709,108 @@ func TestEngineJoinAnyAndAllModes(t *testing.T) {
 		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
 		assert.JSONEq(t, `{"path":"b"}`, string(inst.Output))
 	})
+}
+
+func TestEngineTaskDependencyInjectionAndVisibility(t *testing.T) {
+	reg := workflow.NewTaskRegistry()
+	for _, name := range []string{"http.request", "mq.publish", "db.query", "cache.op"} {
+		taskName := name
+		reg.MustRegister(taskName, func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+			if taskName == "db.query" {
+				if _, ok := workflow.TaskDatabaseFromContext(ctx); !ok {
+					return nil, errors.New("missing task db")
+				}
+			}
+			if taskName == "mq.publish" {
+				if _, ok := workflow.TaskMessageBusFromContext(ctx); !ok {
+					return nil, errors.New("missing task bus")
+				}
+			}
+			if taskName == "cache.op" {
+				if _, ok := workflow.TaskDataCacheFromContext(ctx); !ok {
+					return nil, errors.New("missing task cache")
+				}
+			}
+			return input, nil
+		})
+	}
+
+	makeDef := func(task string) *model.WorkflowDefinition {
+		def, err := workflow.NewBuilder("vis-"+task, "Visibility "+task).
+			AddInitial("start", model.TriggerTypeCodes.MANUAL).
+			AddTask("step1", task).
+			AddFinal("end").
+			Chain("start", "step1", "end").
+			Build()
+		require.NoError(t, err)
+		return def
+	}
+
+	// 1. Without injections (including typed-nil interfaces), Messaging/Database/Cache are hidden & rejected.
+	storeDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = storeDB.Close() }()
+	store, err := yaafdb.NewStore(storeDB)
+	require.NoError(t, err)
+	require.NoError(t, store.InitDDL())
+
+	var typedNilCache *database.InMemoryDataCache
+	plainEngine, err := workflow.NewEngine(
+		reg,
+		store,
+		workflow.WithTaskDatabase(database.IDatabase(nil)),
+		workflow.WithTaskMessageBus(messaging.IMessageBus(nil)),
+		workflow.WithTaskDataCache(typedNilCache),
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"http.request"}, plainEngine.AvailableTasks())
+	assert.False(t, plainEngine.IsTaskAvailable("db.query"))
+	assert.False(t, plainEngine.IsTaskAvailable("mq.publish"))
+	assert.False(t, plainEngine.IsTaskAvailable("cache.op"))
+	assert.True(t, plainEngine.IsTaskAvailable("http.request"))
+
+	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("db.query")), workflow.ErrTaskNotFound)
+	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("mq.publish")), workflow.ErrTaskNotFound)
+	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("cache.op")), workflow.ErrTaskNotFound)
+	assert.NoError(t, plainEngine.ValidateDefinition(makeDef("http.request")))
+
+	_, runErr := plainEngine.Run(context.Background(), makeDef("db.query"), json.RawMessage(`{}`))
+	require.ErrorIs(t, runErr, workflow.ErrTaskNotFound)
+
+	// 2. Injecting TaskDatabase exposes only Database alongside non-injected tasks.
+	taskDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = taskDB.Close() }()
+
+	dbOnlyEngine, err := workflow.NewEngine(reg, store, workflow.WithTaskDatabase(taskDB))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"db.query", "http.request"}, dbOnlyEngine.AvailableTasks())
+	inst, err := dbOnlyEngine.Run(context.Background(), makeDef("db.query"), json.RawMessage(`{"ok":true}`))
+	require.NoError(t, err)
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+
+	// 3. Injecting all three exposes all tasks and passes concrete implementations via ctx.
+	taskBus, err := messaging.NewInMemoryMessageBus()
+	require.NoError(t, err)
+	defer func() { _ = taskBus.Close() }()
+	taskCache, err := database.NewInMemoryDataCache()
+	require.NoError(t, err)
+	defer func() { _ = taskCache.Close() }()
+
+	fullEngine, err := workflow.NewEngine(
+		reg,
+		store,
+		workflow.WithTaskDatabase(taskDB),
+		workflow.WithTaskMessageBus(taskBus),
+		workflow.WithTaskDataCache(taskCache),
+	)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cache.op", "db.query", "http.request", "mq.publish"}, fullEngine.AvailableTasks())
+
+	for _, task := range []string{"db.query", "mq.publish", "cache.op"} {
+		res, runTaskErr := fullEngine.Run(context.Background(), makeDef(task), json.RawMessage(`{"ok":true}`))
+		require.NoError(t, runTaskErr)
+		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, res.Status)
+	}
 }

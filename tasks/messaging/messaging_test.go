@@ -17,7 +17,7 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
-func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
+func newTestEngine(t *testing.T, reg *workflow.TaskRegistry, opts ...workflow.EngineOption) *workflow.Engine {
 	t.Helper()
 	db, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
@@ -27,7 +27,7 @@ func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
 	require.NoError(t, err)
 	require.NoError(t, st.InitDDL())
 
-	eng, err := workflow.NewEngine(reg, st)
+	eng, err := workflow.NewEngine(reg, st, opts...)
 	require.NoError(t, err)
 	return eng
 }
@@ -46,7 +46,7 @@ func TestMessagingPublishAndPush(t *testing.T) {
 	defer bus.Unsubscribe(subID)
 
 	reg := workflow.NewTaskRegistry()
-	reg.MustRegister(messagingtask.TaskName, messagingtask.New(bus))
+	reg.MustRegister(messagingtask.TaskName, messagingtask.Task)
 
 	def, err := workflow.NewBuilder("mq-wf", "Messaging Test").
 		Config("env", "prod").
@@ -70,7 +70,7 @@ func TestMessagingPublishAndPush(t *testing.T) {
 		Build()
 	require.NoError(t, err)
 
-	engine := newTestEngine(t, reg)
+	engine := newTestEngine(t, reg, workflow.WithTaskMessageBus(bus))
 	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{"orderId":"ORD-88","amount":42.5}`))
 	require.NoError(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
@@ -95,6 +95,10 @@ func TestMessagingPublishAndPush(t *testing.T) {
 }
 
 func TestMessagingMissingTopicFails(t *testing.T) {
+	bus, err := messaging.NewInMemoryMessageBus()
+	require.NoError(t, err)
+	defer func() { _ = bus.Close() }()
+
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister(messagingtask.TaskName, messagingtask.Task)
 
@@ -109,7 +113,7 @@ func TestMessagingMissingTopicFails(t *testing.T) {
 		Build()
 	require.NoError(t, err)
 
-	engine := newTestEngine(t, reg)
+	engine := newTestEngine(t, reg, workflow.WithTaskMessageBus(bus))
 	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
 	require.Error(t, err)
 	assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)

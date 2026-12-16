@@ -27,7 +27,7 @@ func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
 	require.NoError(t, err)
 	require.NoError(t, st.InitDDL())
 
-	eng, err := workflow.NewEngine(reg, st)
+	eng, err := workflow.NewEngine(reg, st, workflow.WithTaskDatabase(db))
 	require.NoError(t, err)
 	return eng
 }

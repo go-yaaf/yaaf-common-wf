@@ -770,20 +770,6 @@
           <div class="task-config-card">
             <div class="group-label">Trigger Configuration</div>
 
-            <div class="field">
-              <span class="field-label">Trigger Type</span>
-              <p-select
-                [options]="triggerOptions"
-                optionLabel="label"
-                optionValue="value"
-                size="small"
-                [fluid]="true"
-                appendTo="body"
-                [ngModel]="step.trigger ?? TRIGGER_TYPE.MANUAL"
-                (ngModelChange)="updateTriggerType($event)"
-              />
-            </div>
-
             @if ((step.trigger ?? TRIGGER_TYPE.MANUAL) === TRIGGER_TYPE.MANUAL) {
               <div class="field">
                 <span class="field-label">Trigger Instructions</span>
@@ -1107,22 +1093,6 @@
             ></textarea>
           </div>
         } @else {
-          @if (step.type === STEP_TYPE.TASK) {
-            <div class="field">
-              <span class="field-label">Task Handler</span>
-              <p-select
-                [options]="taskSelectOptions()"
-                optionLabel="label"
-                optionValue="value"
-                size="small"
-                [fluid]="true"
-                appendTo="body"
-                [ngModel]="step.task ?? ''"
-                (ngModelChange)="onStepTaskChange($event)"
-              />
-            </div>
-          }
-
           @if (step.type === STEP_TYPE.TASK && step.task === 'http.request') {
             <!-- Dedicated HTTP Task Configuration Panel -->
             <div class="task-config-card">
@@ -1302,26 +1272,28 @@
                 </div>
               </div>
 
-              <div class="p-check-row field">
-                <p-checkbox
-                  [binary]="true"
-                  inputId="smtp-tls"
-                  size="small"
-                  [ngModel]="!!step.smtpConfig?.useTls"
-                  (ngModelChange)="updateSmtpConfig({ useTls: $event })"
-                />
-                <label for="smtp-tls">Use TLS (implicit TLS)</label>
-              </div>
+              <div class="field-grid">
+                <div class="p-check-row field">
+                  <p-checkbox
+                    [binary]="true"
+                    inputId="smtp-tls"
+                    size="small"
+                    [ngModel]="!!step.smtpConfig?.useTls"
+                    (ngModelChange)="updateSmtpConfig({ useTls: $event })"
+                  />
+                  <label for="smtp-tls">Use TLS</label>
+                </div>
 
-              <div class="p-check-row field">
-                <p-checkbox
-                  [binary]="true"
-                  inputId="smtp-skip-verify"
-                  size="small"
-                  [ngModel]="!!step.smtpConfig?.insecureSkipVerify"
-                  (ngModelChange)="updateSmtpConfig({ insecureSkipVerify: $event })"
-                />
-                <label for="smtp-skip-verify">Insecure Skip Verify (dev/test only)</label>
+                <div class="p-check-row field">
+                  <p-checkbox
+                    [binary]="true"
+                    inputId="smtp-skip-verify"
+                    size="small"
+                    [ngModel]="!!step.smtpConfig?.insecureSkipVerify"
+                    (ngModelChange)="updateSmtpConfig({ insecureSkipVerify: $event })"
+                  />
+                  <label for="smtp-skip-verify">Insecure Skip Verify</label>
+                </div>
               </div>
 
               <div class="field">
@@ -1616,21 +1588,6 @@
             [ngModel]="workflow().description ?? ''"
             (ngModelChange)="updateWorkflowField('description', $event)"
           ></textarea>
-        </div>
-
-        <div class="field">
-          <span class="field-label">Start Step</span>
-          <p-select
-            [options]="startStepOptions()"
-            optionLabel="label"
-            optionValue="value"
-            size="small"
-            [fluid]="true"
-            appendTo="body"
-            placeholder="Select start step"
-            [ngModel]="workflow().startStepId"
-            (ngModelChange)="updateWorkflowField('startStepId', $event)"
-          />
         </div>
 
         <div class="task-config-card">
