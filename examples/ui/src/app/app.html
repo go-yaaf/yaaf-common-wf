@@ -835,16 +835,42 @@
               </div>
             } @else if (step.trigger === TRIGGER_TYPE.ENTITY_CHANGE) {
               <div class="field">
-                <span class="field-label">Entity Name</span>
+                <span class="field-label">Entity Name (MsgAddressee)</span>
                 <input
                   type="text"
                   pInputText
                   pSize="small"
                   [fluid]="true"
-                  placeholder="e.g. Order, Invoice, User"
+                  placeholder="e.g. Order, Incident, User"
                   [ngModel]="getStepCfgString(step, 'entityName')"
                   (ngModelChange)="updateStepConfigField('entityName', $event)"
                 />
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <span class="field-label">Table Name (optional)</span>
+                  <input
+                    type="text"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    placeholder="e.g. orders"
+                    [ngModel]="getStepCfgString(step, 'table')"
+                    (ngModelChange)="updateStepConfigField('table', $event)"
+                  />
+                </div>
+                <div class="field">
+                  <span class="field-label">Shard Key (optional)</span>
+                  <input
+                    type="text"
+                    pInputText
+                    pSize="small"
+                    [fluid]="true"
+                    placeholder="All shards (*)"
+                    [ngModel]="getStepCfgString(step, 'shardKey')"
+                    (ngModelChange)="updateStepConfigField('shardKey', $event)"
+                  />
+                </div>
               </div>
               <div class="field">
                 <span class="field-label">Trigger On Events</span>
@@ -892,6 +918,9 @@
                   [ngModel]="getStepCfgString(step, 'filter')"
                   (ngModelChange)="updateStepConfigField('filter', $event)"
                 />
+              </div>
+              <div class="placeholder-hint">
+                Subscribes to <code>ENTITY-&#123;table&#125;-&#123;key&#125;</code> on <code>IMessageBus</code>. Injects <code>ctx.triggerAction</code>, <code>ctx.triggerEntity</code>, <code>ctx.triggerEntityId</code>, and <code>ctx.triggerShardKey</code>.
               </div>
             } @else if (step.trigger === TRIGGER_TYPE.TIME) {
               <div class="field">
@@ -953,6 +982,33 @@
                   (ngModelChange)="updateStepConfigField('enabled', $event)"
                 />
                 <label for="sched-enabled">Schedule Enabled</label>
+              </div>
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">Scheduled Input Payload (JSON)</span>
+                  <p-button
+                    icon="pi pi-cog"
+                    [text]="true"
+                    [rounded]="true"
+                    size="small"
+                    severity="secondary"
+                    pTooltip="Open JSON Editor"
+                    tooltipPosition="left"
+                    (onClick)="openSampleInputEditor(step)"
+                  />
+                </div>
+                <textarea
+                  pTextarea
+                  pSize="small"
+                  [fluid]="true"
+                  rows="3"
+                  class="mono-area"
+                  [ngModel]="getStepCfgString(step, 'sampleInput', '{}')"
+                  (ngModelChange)="updateStepConfigField('sampleInput', $event)"
+                ></textarea>
+              </div>
+              <div class="placeholder-hint">
+                Executed automatically by the built-in scheduler when enabled. Injects <code>ctx.triggerType</code>, <code>ctx.scheduleMode</code>, <code>ctx.scheduledAt</code>, and <code>ctx.timezone</code>.
               </div>
             }
           </div>

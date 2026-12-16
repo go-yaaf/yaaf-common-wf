@@ -18,12 +18,14 @@ func main() {
 	uiDir := flag.String("ui-dir", cfg.UIDir, "Path to built Angular UI directory to serve on / (env: UI_DIR)")
 	dbURI := flag.String("db-uri", cfg.DatabaseURI, "Workflow database URI (e.g. postgresql://... or empty for in-memory; env: DATABASE_URI)")
 	seed := flag.Bool("seed", cfg.SeedData, "Seed sample workflows and templates when absent (env: SEED_DATA)")
+	scheduler := flag.Bool("scheduler", cfg.EnableScheduler, "Enable built-in TIME workflow scheduler (env: SCHEDULER_ENABLED)")
 	flag.Parse()
 
 	cfg.Port = *port
 	cfg.UIDir = *uiDir
 	cfg.DatabaseURI = *dbURI
 	cfg.SeedData = *seed
+	cfg.EnableScheduler = *scheduler
 
 	logger.SetLevel(cfg.LogLevel)
 	logger.EnableJsonFormat(cfg.LogJSONFormat)

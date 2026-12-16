@@ -45,8 +45,9 @@ func NewApplication() (*Application, error) {
 // and optionally mounts the compiled Angular UI from uiDir on "/".
 func NewApplicationWithUI(uiDir string) (*Application, error) {
 	return NewApplicationWithConfig(ServerConfig{
-		UIDir:    uiDir,
-		SeedData: true,
+		UIDir:           uiDir,
+		SeedData:        true,
+		EnableScheduler: true,
 	})
 }
 
@@ -74,6 +75,12 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 
 	if cfg.MessagingURI != "" {
 		bus, err = initMessageBus(cfg.MessagingURI)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+	} else {
+		bus, err = messaging.NewInMemoryMessageBus()
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -114,7 +121,16 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 		return nil, err
 	}
 
-	engine, err := workflow.NewEngine(reg, wfStore)
+	engineOpts := []workflow.EngineOption{
+		workflow.WithMessageBus(bus),
+	}
+	if cache != nil {
+		engineOpts = append(engineOpts, workflow.WithDataCache(cache))
+	}
+	if cfg.ShardKey != "" {
+		engineOpts = append(engineOpts, workflow.WithTriggerShardKey(cfg.ShardKey))
+	}
+	engine, err := workflow.NewEngine(reg, wfStore, engineOpts...)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -127,6 +143,17 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 			return nil, err
 		}
 		if err := seedSampleTemplates(context.Background(), svc); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+
+	if err := engine.StartTriggerListener(context.Background()); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if cfg.EnableScheduler {
+		if err := engine.StartScheduler(context.Background()); err != nil {
 			cleanup()
 			return nil, err
 		}
@@ -260,8 +287,10 @@ func (app *Application) Start(port int) error {
 	return app.server.Start(port)
 }
 
-// Close gracefully shuts down the HTTP server, cancels active workflows/debuggers, and closes adapters.
+// Close gracefully shuts down the HTTP server, stops scheduler and trigger listeners, cancels active workflows/debuggers, and closes adapters.
 func (app *Application) Close(ctx context.Context) error {
+	app.engine.StopScheduler()
+	app.engine.StopTriggerListener()
 	app.engine.CancelAll()
 	_ = app.server.Shutdown(ctx)
 	var firstErr error

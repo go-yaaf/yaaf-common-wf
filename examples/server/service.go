@@ -87,6 +87,7 @@ func (s *WorkflowService) CreateDefinition(ctx context.Context, def *model.Workf
 	if err := s.store.SaveDefinition(ctx, def); err != nil {
 		return nil, err
 	}
+	_ = s.engine.SyncEntityChangeTriggers(ctx)
 	return s.store.GetDefinition(ctx, def.Id)
 }
 
@@ -112,6 +113,7 @@ func (s *WorkflowService) UpdateDefinition(ctx context.Context, id string, def *
 	if err := s.store.SaveDefinition(ctx, def); err != nil {
 		return nil, err
 	}
+	_ = s.engine.SyncEntityChangeTriggers(ctx)
 	return s.store.GetDefinition(ctx, def.Id)
 }
 

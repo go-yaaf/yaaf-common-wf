@@ -11,29 +11,31 @@ import (
 
 // ServerConfig holds runtime configuration injected via environment variables or CLI flags.
 type ServerConfig struct {
-	Port          int
-	UIDir         string
-	DatabaseURI   string // Empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
-	DataCacheURI  string // Optional redis(s)://... -> Redis IDataCache for cache.op
-	MessagingURI  string // Optional redis(s)://... -> Redis IMessageBus for mq.publish and DB notifications
-	ShardKey      string // Optional tenant/shard key passed to yaafdb.WithShardKey
-	SeedData      bool   // Seed starter workflows & templates if absent (default: true)
-	LogLevel      string // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
-	LogJSONFormat bool   // Emit Cloud Run / GCP compatible JSON logs (default: true)
+	Port            int
+	UIDir           string
+	DatabaseURI     string // Empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
+	DataCacheURI    string // Optional redis(s)://... -> Redis IDataCache for cache.op
+	MessagingURI    string // Optional redis(s)://... -> Redis IMessageBus for mq.publish and DB notifications
+	ShardKey        string // Optional tenant/shard key passed to yaafdb.WithShardKey
+	SeedData        bool   // Seed starter workflows & templates if absent (default: true)
+	EnableScheduler bool   // Enable built-in TIME trigger scheduler (default: true)
+	LogLevel        string // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
+	LogJSONFormat   bool   // Emit Cloud Run / GCP compatible JSON logs (default: true)
 }
 
 // LoadServerConfigFromEnv builds a ServerConfig from environment variables with Cloud Run-friendly defaults.
 func LoadServerConfigFromEnv() ServerConfig {
 	cfg := ServerConfig{
-		Port:          8080,
-		UIDir:         "examples/ui/dist/yaaf-wf-ui/browser",
-		DatabaseURI:   firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
-		DataCacheURI:  firstNonEmptyEnv("DATACACHE_URI", "WF_DATACACHE_URI"),
-		MessagingURI:  firstNonEmptyEnv("MESSAGING_URI", "WF_MESSAGING_URI"),
-		ShardKey:      strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
-		SeedData:      parseBoolEnv("SEED_DATA", true),
-		LogLevel:      strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
-		LogJSONFormat: parseBoolEnv("LOG_JSON_FORMAT", true),
+		Port:            8080,
+		UIDir:           "examples/ui/dist/yaaf-wf-ui/browser",
+		DatabaseURI:     firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
+		DataCacheURI:    firstNonEmptyEnv("DATACACHE_URI", "WF_DATACACHE_URI"),
+		MessagingURI:    firstNonEmptyEnv("MESSAGING_URI", "WF_MESSAGING_URI"),
+		ShardKey:        strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
+		SeedData:        parseBoolEnv("SEED_DATA", true),
+		EnableScheduler: parseBoolEnv("SCHEDULER_ENABLED", true),
+		LogLevel:        strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
+		LogJSONFormat:   parseBoolEnv("LOG_JSON_FORMAT", true),
 	}
 
 	if envPort := strings.TrimSpace(os.Getenv("PORT")); envPort != "" {

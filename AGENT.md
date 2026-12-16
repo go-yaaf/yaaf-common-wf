@@ -31,6 +31,8 @@ yaaf-common-wf/
 │   ├── config.go               # Context helpers for read-only Config (config.XXX) & step config variables
 │   ├── context.go              # Thread-safe shared mutable workflow Context (ctx.XXX: SetVar / GetVar* / DeleteVar)
 │   ├── codec.go                # ToJSON, FromJSON, SaveToFile, LoadFromFile
+│   ├── trigger_change.go       # IMessageBus ENTITY_CHANGE listener (ENTITY-{table}-{key}, PublishEntityChange)
+│   ├── trigger_time.go         # Built-in TIME scheduler (cron + interval modes, IDataCache slot dedup)
 │   ├── validate.go             # Structural & DAG cycle validation (ValidateDefinition, ValidateTemplate)
 │   ├── store.go                # Store, InstanceStore, DefinitionStore, TemplateStore interfaces
 │   └── errors.go               # Sentinel errors
@@ -67,6 +69,12 @@ yaaf-common-wf/
 4. **Read-Only `Config` (`config.XXX`) vs. Shared Mutable `Context` (`ctx.XXX`)**:
    * **Read-Only Global Config (`WorkflowDefinition.Config` `[]entity.Tuple[string, string]`) & Step Config (`StepDefinition.Config` `entity.Json`)**: Defined in the workflow blueprint. Global config is an ordered list of string key-value tuples only read by steps via `config.XXX` placeholders/expressions or `workflow.GetWorkflowConfig` / `workflow.GetConfig*` (`GetConfig`, `GetConfigString`, `GetConfigInt`, `GetConfigFloat`, `GetConfigBool`, `ConfigFromContext`). **Step-level config overrides global config** for the same key.
    * **Shared Mutable Workflow Context (`WorkflowDefinition.Context` → `GlobalContext`, persisted on `WorkflowInstance.Context`)**: Seeded from `WorkflowDefinition.Context` at run start; thread-safe mutable key/value map shared across all steps (including parallel branches) where tasks can read, modify, or add attributes via `workflow.SetVar`, `GetVar*`, `DeleteVar`, declaratively via `workflow.WithSetContext(key, "$.path.in.output")`, or via `ctx.XXX` placeholders/expressions.
+5. **Entity Change Triggers (`ENTITY_CHANGE`)**:
+   * Inject the same `messaging.IMessageBus` passed to `postgresql.NewPostgresDatabaseWithMessageBus(uri, bus)` into `workflow.NewEngine(reg, store, workflow.WithMessageBus(bus))` and call `engine.StartTriggerListener(ctx)`.
+   * Subscribes to `ENTITY-{table}-{key}` notifications (`MsgOpCode`: `1`=AddEntity/`"create"`, `2`=UpdateEntity/`"update"`, `3`=DeleteEntity/`"delete"`, `MsgAddressee`: entity type name, `MsgSessionId`: entity ID, `MsgPayload`: entity JSON), evaluates `entityName`, `table`, `shardKey`, `events`, and `filter`, and starts matching workflows with `ctx.triggerAction`, `ctx.triggerEntity`, `ctx.triggerTable`, `ctx.triggerEntityId`, and `ctx.triggerShardKey` injected.
+6. **Time Triggers (`TIME` Built-In Scheduler)**:
+   * Call `engine.StartScheduler(ctx)` (and `defer engine.StopScheduler()`) to evaluate `TIME`-triggered workflows in either `scheduleMode: "cron"` (5-field cron + `@daily`/`@hourly` descriptors + IANA `timezone`) or `scheduleMode: "interval"` (`intervalSec`), using `workflow.WithDataCache(cache)` for multi-replica slot deduplication (`SetRawNX`).
+   * Passes `sampleInput`/`input` JSON as the workflow input and injects `ctx.triggerType`, `ctx.scheduleMode`, `ctx.scheduledAt`, and `ctx.timezone`. Use `workflow.ParseCronSchedule` to validate cron expressions directly.
 
 ---
 

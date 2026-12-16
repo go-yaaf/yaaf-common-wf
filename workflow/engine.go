@@ -9,8 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-yaaf/yaaf-common/database"
 	"github.com/go-yaaf/yaaf-common/entity"
 	"github.com/go-yaaf/yaaf-common/logger"
+	"github.com/go-yaaf/yaaf-common/messaging"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
 )
@@ -48,10 +50,24 @@ func WithTemplateStore(store TemplateStore) EngineOption {
 // Engine acts as the workflow controller: it resolves workflow-level transitions,
 // orchestrates sequential, parallel (fork/join), and conditional routes, and tracks/logs instances.
 type Engine struct {
-	registry    *TaskRegistry
-	instances   InstanceStore
-	definitions DefinitionStore
-	templates   TemplateStore
+	registry        *TaskRegistry
+	instances       InstanceStore
+	definitions     DefinitionStore
+	templates       TemplateStore
+	bus             messaging.IMessageBus
+	cache           database.IDataCache
+	triggerShardKey string
+	schedTick       time.Duration
+	schedClock      func() time.Time
+
+	triggerMu      sync.Mutex
+	triggerRunning bool
+	triggerSubIDs  map[string]string
+
+	schedMu     sync.Mutex
+	schedCancel context.CancelFunc
+	schedWG     sync.WaitGroup
+	schedStates map[string]*scheduleRuntimeState
 
 	activeMu sync.Mutex
 	active   map[string]context.CancelFunc
@@ -75,6 +91,10 @@ func NewEngine(registry *TaskRegistry, store Store, opts ...EngineOption) (*Engi
 		instances:     store,
 		definitions:   store,
 		templates:     store,
+		schedTick:     time.Second,
+		schedClock:    time.Now,
+		schedStates:   make(map[string]*scheduleRuntimeState),
+		triggerSubIDs: make(map[string]string),
 		active:        make(map[string]context.CancelFunc),
 		debugSessions: make(map[string]*DebugSession),
 	}
@@ -85,11 +105,18 @@ func NewEngine(registry *TaskRegistry, store Store, opts ...EngineOption) (*Engi
 }
 
 // SaveDefinition persists a workflow definition in the configured DefinitionStore.
+// When the entity change trigger listener is running, subscriptions are refreshed automatically.
 func (e *Engine) SaveDefinition(ctx context.Context, def *model.WorkflowDefinition) error {
 	if e.definitions == nil {
 		return ErrNoDefinitionStore
 	}
-	return e.definitions.SaveDefinition(ctx, def)
+	if err := e.definitions.SaveDefinition(ctx, def); err != nil {
+		return err
+	}
+	if e.isTriggerListenerRunning() {
+		_ = e.SyncEntityChangeTriggers(ctx)
+	}
+	return nil
 }
 
 // SaveTemplate persists a workflow template in the configured TemplateStore.
@@ -161,12 +188,22 @@ func (e *Engine) RunByID(ctx context.Context, definitionID string, input json.Ra
 
 // Start launches a workflow definition asynchronously and returns its instance ID immediately.
 func (e *Engine) Start(ctx context.Context, def *model.WorkflowDefinition, input json.RawMessage) (string, error) {
+	return e.startWithContext(ctx, def, input, nil)
+}
+
+func (e *Engine) startWithContext(ctx context.Context, def *model.WorkflowDefinition, input json.RawMessage, extraCtx entity.Json) (string, error) {
 	if err := ValidateDefinitionTasks(def, e.registry); err != nil {
 		return "", err
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	inst := e.newInstance(def, input)
+	for k, v := range extraCtx {
+		if inst.Context == nil {
+			inst.Context = make(entity.Json)
+		}
+		inst.Context[k] = v
+	}
 
 	if err := e.instances.SaveInstance(ctx, inst); err != nil {
 		cancel()
@@ -408,7 +445,11 @@ func (e *Engine) updateInstanceStatus(ctx context.Context, state *runState, stat
 }
 
 func (e *Engine) execute(ctx context.Context, def *model.WorkflowDefinition, inst *model.WorkflowInstance) error {
-	state := &runState{inst: inst, globalCtx: newGlobalContextFrom(def.Context)}
+	gc := newGlobalContextFrom(def.Context)
+	for k, v := range inst.Context {
+		gc.Set(k, v)
+	}
+	state := &runState{inst: inst, globalCtx: gc}
 	return e.executeWithState(ctx, def, state)
 }
 
@@ -416,6 +457,9 @@ func (e *Engine) executeWithState(ctx context.Context, def *model.WorkflowDefini
 	gc := state.globalCtx
 	if gc == nil {
 		gc = newGlobalContextFrom(def.Context)
+		for k, v := range state.inst.Context {
+			gc.Set(k, v)
+		}
 		state.globalCtx = gc
 	}
 	inst := state.inst

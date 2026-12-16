@@ -699,9 +699,16 @@ export class App implements OnInit {
   protected defaultTriggerConfig(trigger: TriggerTypeCode): Record<string, unknown> {
     switch (trigger) {
       case TRIGGER_TYPE.ENTITY_CHANGE:
-        return { entityName: '', events: ['create', 'update'], filter: '' };
+        return { entityName: '', table: '', shardKey: '', events: ['create', 'update'], filter: '' };
       case TRIGGER_TYPE.TIME:
-        return { scheduleMode: 'cron', cron: '0 9 * * 1-5', intervalSec: 3600, timezone: 'UTC', enabled: true };
+        return {
+          scheduleMode: 'cron',
+          cron: '0 9 * * 1-5',
+          intervalSec: 3600,
+          timezone: 'UTC',
+          enabled: true,
+          sampleInput: '{}',
+        };
       case TRIGGER_TYPE.MANUAL:
       default:
         return { description: '', allowedRoles: '', sampleInput: '{}' };

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-yaaf/yaaf-common/entity"
+	"github.com/go-yaaf/yaaf-common/messaging"
 	yaafrest "github.com/go-yaaf/yaaf-common/rest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -506,4 +508,116 @@ func TestServerConfigAndIdempotentSeeding(t *testing.T) {
 	_, err = NewApplicationWithConfig(ServerConfig{DatabaseURI: "mysql://user:pass@localhost:3306/wf"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported DATABASE_URI scheme")
+}
+
+func TestServerEntityChangeTriggerEndToEnd(t *testing.T) {
+	app, err := NewApplication()
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	h := app.server.Handler()
+
+	// Publish an ENTITY-{table}-{key} creation message matching the seeded "sample-order" workflow
+	// (INITIAL trigger: ENTITY_CHANGE, entityName: "Order", events: ["create"])
+	err = app.bus.Publish(&messaging.EntityMessage{
+		BaseMessage: messaging.BaseMessage{
+			MsgTopic:     "ENTITY-orders-",
+			MsgOpCode:    int(entity.AddEntity),
+			MsgAddressee: "Order",
+			MsgSessionId: "ORD-777",
+		},
+		MsgPayload: map[string]any{
+			"id":      "ORD-777",
+			"orderId": "ORD-777",
+			"amount":  250.0,
+		},
+	})
+	require.NoError(t, err)
+
+	var listResp yaafrest.EntitiesResponse[*model.WorkflowInstance]
+	require.Eventually(t, func() bool {
+		rec := doRequest(t, h, http.MethodGet, "/api/v1/instances?workflowId=sample-order&status=3", "")
+		if rec.Code != http.StatusOK {
+			return false
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+			return false
+		}
+		return listResp.Total == 1
+	}, 2*time.Second, 20*time.Millisecond)
+
+	inst := listResp.List[0]
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+	assert.JSONEq(t, `{"status":"fulfilled","orderId":"ORD-777","receiptId":"RCPT-ORD-777","warehouse":"US-EAST-1"}`, string(inst.Output))
+	assert.Equal(t, "create", inst.Context["triggerAction"])
+	assert.Equal(t, "Order", inst.Context["triggerEntity"])
+	assert.Equal(t, "ORD-777", inst.Context["triggerEntityId"])
+}
+
+func TestServerTimeSchedulerTrigger(t *testing.T) {
+	app, err := NewApplication()
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	h := app.server.Handler()
+
+	// Create a TIME-triggered workflow running every 1 second via interval mode
+	payload := `{
+		"id": "scheduled-heartbeat",
+		"name": "Scheduled Heartbeat",
+		"startStepId": "start",
+		"steps": [
+			{
+				"id": "start",
+				"name": "Every 1s",
+				"type": 4,
+				"trigger": 3,
+				"config": {
+					"scheduleMode": "interval",
+					"intervalSec": 1,
+					"timezone": "UTC",
+					"enabled": true,
+					"sampleInput": "{\"job\":\"ping\"}"
+				}
+			},
+			{
+				"id": "echo",
+				"name": "Echo Ping",
+				"type": 1,
+				"task": "json.map",
+				"config": {
+					"mapping": {
+						"job": "$.job",
+						"triggerType": "ctx.triggerType",
+						"scheduleMode": "ctx.scheduleMode"
+					}
+				}
+			},
+			{"id": "end", "name": "Done", "type": 5}
+		],
+		"transitions": [
+			{"from": "start", "to": "echo"},
+			{"from": "echo", "to": "end"}
+		]
+	}`
+	rec := doRequest(t, h, http.MethodPost, "/api/v1/workflows", payload)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var listResp yaafrest.EntitiesResponse[*model.WorkflowInstance]
+	require.Eventually(t, func() bool {
+		r := doRequest(t, h, http.MethodGet, "/api/v1/instances?workflowId=scheduled-heartbeat&status=3", "")
+		if r.Code != http.StatusOK {
+			return false
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &listResp); err != nil {
+			return false
+		}
+		return listResp.Total >= 1
+	}, 4*time.Second, 50*time.Millisecond)
+
+	inst := listResp.List[0]
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, inst.Status)
+	assert.JSONEq(t, `{"job":"ping","triggerType":"TIME","scheduleMode":"interval"}`, string(inst.Output))
+	assert.Equal(t, "TIME", inst.Context["triggerType"])
+	assert.Equal(t, "interval", inst.Context["scheduleMode"])
 }

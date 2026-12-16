@@ -109,6 +109,7 @@ All settings can be injected via environment variables (or CLI flags `-port`, `-
 | `MESSAGING_URI` | `""` (in-memory) | Optional Redis URI (`redis://...` or `rediss://...`) for `mq.publish` and DB change events |
 | `WF_SHARD_KEY` | `""` | Optional tenant/shard key passed to `yaafdb.WithShardKey` |
 | `SEED_DATA` | `true` | Idempotently seed starter workflows and templates on startup (`false` disables seeding) |
+| `SCHEDULER_ENABLED` | `true` | Enable built-in `TIME` workflow scheduler (`false` if triggering via external Cloud Scheduler) |
 | `LOG_LEVEL` | `INFO` | Logger threshold (`DEBUG`, `INFO`, `WARN`, `ERROR`) |
 | `LOG_JSON_FORMAT` | `true` | Emit Cloud Run / Cloud Logging structured JSON logs (`severity`, `message`) |
 

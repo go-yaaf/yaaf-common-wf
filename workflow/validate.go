@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
 )
@@ -66,6 +67,11 @@ func ValidateDefinition(d *model.WorkflowDefinition) error {
 			}
 			if step.Trigger != model.TriggerTypeCodes.UNDEFINED && !model.TriggerTypeCodes.IsValid(step.Trigger) {
 				return fmt.Errorf("%w: initial step %q has unsupported trigger type %d", ErrInvalidDefinition, step.Id, step.Trigger)
+			}
+			if step.Trigger == model.TriggerTypeCodes.TIME && step.Config != nil {
+				if err := validateTimeTriggerStep(step); err != nil {
+					return err
+				}
 			}
 		case model.StepTypeCodes.FINAL:
 			finalCount++
@@ -289,4 +295,30 @@ func ValidateTemplateTasks(t *model.WorkflowTemplate, reg *TaskRegistry) error {
 		return err
 	}
 	return ValidateDefinitionTasks(t.ToDefinition(), reg)
+}
+
+func validateTimeTriggerStep(step model.StepDefinition) error {
+	if tz := configStringValue(step.Config, "timezone"); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return fmt.Errorf("%w: initial time step %q has invalid timezone %q: %v", ErrInvalidDefinition, step.Id, tz, err)
+		}
+	}
+	mode := strings.ToLower(configStringValue(step.Config, "scheduleMode"))
+	switch mode {
+	case "", "cron":
+		if cronExpr := configStringValue(step.Config, "cron"); cronExpr != "" {
+			if _, err := ParseCronSchedule(cronExpr); err != nil {
+				return fmt.Errorf("%w: initial time step %q has invalid cron expression %q: %v", ErrInvalidDefinition, step.Id, cronExpr, err)
+			}
+		}
+	case "interval":
+		if _, has := step.Config["intervalSec"]; has {
+			if intervalSec := configIntValue(step.Config, "intervalSec", 0); intervalSec < 1 {
+				return fmt.Errorf("%w: initial time step %q intervalSec must be >= 1", ErrInvalidDefinition, step.Id)
+			}
+		}
+	default:
+		return fmt.Errorf("%w: initial time step %q has unsupported scheduleMode %q (expected cron or interval)", ErrInvalidDefinition, step.Id, mode)
+	}
+	return nil
 }

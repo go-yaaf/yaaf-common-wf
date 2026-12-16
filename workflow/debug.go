@@ -651,8 +651,11 @@ func (e *Engine) RemoveDebugSession(sessionID string) (*model.DebugSnapshot, err
 	return session.Stop()
 }
 
-// CancelAll cancels all active workflow runs and debug sessions cleanly.
+// CancelAll cancels all active workflow runs, stops trigger listeners and scheduler, and closes debug sessions cleanly.
 func (e *Engine) CancelAll() {
+	e.StopScheduler()
+	e.StopTriggerListener()
+
 	e.activeMu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(e.active))
 	for _, cancel := range e.active {
