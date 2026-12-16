@@ -41,6 +41,38 @@ func WithSmtpConfig(cfg model.SmtpTaskConfig) StepOption {
 	}
 }
 
+// WithMessagingConfig attaches a typed model.MessagingTaskConfig to a Messaging task step.
+func WithMessagingConfig(cfg model.MessagingTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cloneMessagingConfig(cfg)
+		s.MessagingConfig = &cp
+	}
+}
+
+// WithDbConfig attaches a typed model.DbTaskConfig to a Database task step.
+func WithDbConfig(cfg model.DbTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cloneDbConfig(cfg)
+		s.DbConfig = &cp
+	}
+}
+
+// WithCacheConfig attaches a typed model.CacheTaskConfig to a Cache task step.
+func WithCacheConfig(cfg model.CacheTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cfg
+		s.CacheConfig = &cp
+	}
+}
+
+// WithAiConfig attaches a typed model.AiTaskConfig to an AI/LLM task step.
+func WithAiConfig(cfg model.AiTaskConfig) StepOption {
+	return func(s *model.StepDefinition) {
+		cp := cfg
+		s.AiConfig = &cp
+	}
+}
+
 func cloneSmtpConfig(cfg model.SmtpTaskConfig) model.SmtpTaskConfig {
 	cp := cfg
 	if cfg.To != nil {
@@ -51,6 +83,25 @@ func cloneSmtpConfig(cfg model.SmtpTaskConfig) model.SmtpTaskConfig {
 	}
 	if cfg.Bcc != nil {
 		cp.Bcc = append([]string(nil), cfg.Bcc...)
+	}
+	return cp
+}
+
+func cloneMessagingConfig(cfg model.MessagingTaskConfig) model.MessagingTaskConfig {
+	cp := cfg
+	if cfg.Headers != nil {
+		cp.Headers = make(map[string]string, len(cfg.Headers))
+		for k, v := range cfg.Headers {
+			cp.Headers[k] = v
+		}
+	}
+	return cp
+}
+
+func cloneDbConfig(cfg model.DbTaskConfig) model.DbTaskConfig {
+	cp := cfg
+	if cfg.Params != nil {
+		cp.Params = append([]string(nil), cfg.Params...)
 	}
 	return cp
 }
@@ -413,6 +464,22 @@ func (b *WorkflowBuilder) Build() (*model.WorkflowDefinition, error) {
 		if s.SmtpConfig != nil {
 			sc := cloneSmtpConfig(*s.SmtpConfig)
 			s.SmtpConfig = &sc
+		}
+		if s.MessagingConfig != nil {
+			mc := cloneMessagingConfig(*s.MessagingConfig)
+			s.MessagingConfig = &mc
+		}
+		if s.DbConfig != nil {
+			dc := cloneDbConfig(*s.DbConfig)
+			s.DbConfig = &dc
+		}
+		if s.CacheConfig != nil {
+			cc := *s.CacheConfig
+			s.CacheConfig = &cc
+		}
+		if s.AiConfig != nil {
+			ac := *s.AiConfig
+			s.AiConfig = &ac
 		}
 		copyDef.Steps[i] = s
 	}

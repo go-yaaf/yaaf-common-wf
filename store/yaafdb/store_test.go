@@ -129,3 +129,83 @@ func TestStoreWithEngineEndToEnd(t *testing.T) {
 	_, err = store.GetInstance(ctx, inst1.Id)
 	assert.ErrorIs(t, err, workflow.ErrInstanceNotFound)
 }
+
+func TestStoreTemplateCRUD(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	def1, err := workflow.NewBuilder("tpl-stripe", "Stripe Event Template").
+		Version("1.0").
+		Description("Handles Stripe payment webhooks").
+		Config("stripeSecretKey", "sk_replace").
+		Config("ordersTopic", "orders.paid").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("step1", "http.request").
+		AddFinal("end").
+		Chain("start", "step1", "end").
+		Build()
+	require.NoError(t, err)
+
+	def2, err := workflow.NewBuilder("tpl-openai", "OpenAI Triage Template").
+		Version("1.0").
+		Description("Classifies incoming tickets").
+		Config("openaiApiKey", "sk_ai").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("step1", "ai.prompt").
+		AddFinal("end").
+		Chain("start", "step1", "end").
+		Build()
+	require.NoError(t, err)
+
+	// Reject unsupported category
+	invalidTmpl := model.NewTemplateFromDefinition(def1, "UnknownCat", "Stripe", `{}`)
+	err = store.SaveTemplate(ctx, invalidTmpl)
+	assert.ErrorIs(t, err, workflow.ErrInvalidTemplate)
+
+	t1 := model.NewTemplateFromDefinition(def1, "event", "Stripe", `{"id":"pi_1"}`)
+	t2 := model.NewTemplateFromDefinition(def2, model.TemplateCategories.INSIGHT, "OpenAI", `{"text":"hi"}`)
+	require.NoError(t, store.SaveTemplate(ctx, t1))
+	require.NoError(t, store.SaveTemplate(ctx, t2))
+
+	// Get preserves normalized category, vendor, and config variables
+	got, err := store.GetTemplate(ctx, "tpl-stripe")
+	require.NoError(t, err)
+	assert.Equal(t, model.TemplateCategories.EVENT, got.Category)
+	assert.Equal(t, "Stripe", got.Vendor)
+	assert.Len(t, got.Config, 2)
+	assert.Equal(t, "stripeSecretKey", got.Config[0].Key)
+
+	// Filter by category, vendor, and config variable key search
+	insights, err := store.ListTemplates(ctx, model.TemplateFilter{Category: model.TemplateCategories.INSIGHT})
+	require.NoError(t, err)
+	require.Len(t, insights, 1)
+	assert.Equal(t, "tpl-openai", insights[0].Id)
+
+	byVendor, err := store.ListTemplates(ctx, model.TemplateFilter{Vendor: "stripe"})
+	require.NoError(t, err)
+	require.Len(t, byVendor, 1)
+	assert.Equal(t, "tpl-stripe", byVendor[0].Id)
+
+	byConfigKey, err := store.ListTemplates(ctx, model.TemplateFilter{Search: "ordersTopic"})
+	require.NoError(t, err)
+	require.Len(t, byConfigKey, 1)
+	assert.Equal(t, "tpl-stripe", byConfigKey[0].Id)
+
+	// Pagination
+	paged, err := store.ListTemplates(ctx, model.TemplateFilter{Limit: 1, Offset: 1})
+	require.NoError(t, err)
+	require.Len(t, paged, 1)
+	assert.Equal(t, "tpl-stripe", paged[0].Id)
+
+	// Update upsert
+	t1.Description = "Updated Stripe description"
+	require.NoError(t, store.SaveTemplate(ctx, t1))
+	got, err = store.GetTemplate(ctx, "tpl-stripe")
+	require.NoError(t, err)
+	assert.Equal(t, "Updated Stripe description", got.Description)
+
+	// Delete & NotFound
+	require.NoError(t, store.DeleteTemplate(ctx, "tpl-stripe"))
+	_, err = store.GetTemplate(ctx, "tpl-stripe")
+	assert.ErrorIs(t, err, workflow.ErrTemplateNotFound)
+}

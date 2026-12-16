@@ -35,6 +35,7 @@ func (h *WorkflowsEndpoint) RestEntries() []RestEntry {
 		{Method: http.MethodDelete, Path: "/{id}", Handler: h.delete},
 		{Method: http.MethodPost, Path: "/{id}/run", Handler: h.run},
 		{Method: http.MethodPost, Path: "/{id}/start", Handler: h.start},
+		{Method: http.MethodPost, Path: "/{id}/debug", Handler: h.debug},
 	}
 }
 
@@ -202,6 +203,56 @@ func (h *WorkflowsEndpoint) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, yaafrest.NewActionResponse("started", instanceID))
+}
+
+// Start an interactive step-by-step debug session for a workflow by ID
+// @Http: POST /api/v1/workflows/{id}/debug
+// @PathParam: id | string | workflow definition ID
+// @BodyParam: body | json | either StartDebugRequest or raw initial workflow input JSON
+// @Return: EntityResponse<DebugSnapshot>
+func (h *WorkflowsEndpoint) debug(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	raw, err := readRawJSONBody(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+
+	req := StartDebugRequest{
+		WorkflowId: id,
+		Input:      raw,
+	}
+
+	// Support either raw input JSON or a structured StartDebugRequest body.
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) == nil && obj != nil {
+		_, hasInput := obj["input"]
+		_, hasBP := obj["breakpoints"]
+		_, hasDef := obj["definition"]
+		_, hasRunToBP := obj["runToBreakpoint"]
+		if hasInput || hasBP || hasDef || hasRunToBP {
+			var parsed StartDebugRequest
+			if err := json.Unmarshal(raw, &parsed); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+			if parsed.WorkflowId == "" {
+				parsed.WorkflowId = id
+			}
+			req = parsed
+		}
+	}
+
+	snap, err := h.service.StartDebug(r.Context(), req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if isNotFoundErr(err) {
+			status = http.StatusNotFound
+		}
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, yaafrest.NewEntityResponse(snap))
 }
 
 func readRawJSONBody(r *http.Request) (json.RawMessage, error) {

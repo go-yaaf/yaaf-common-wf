@@ -59,6 +59,46 @@
   gap: 8px;
 }
 
+.tpl-head-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tpl-vendor-chip {
+  font-size: 11px;
+  font-weight: 600;
+  color: #3730a3;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.gallery-error {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.gallery-loading,
+.tpl-empty-vars {
+  font-size: 12px;
+  color: #64748b;
+  padding: 16px 0;
+  text-align: center;
+}
+
+.tpl-empty-vars {
+  padding: 0;
+  text-align: left;
+}
+
 .tpl-meta {
   font-size: 11px;
   font-weight: 600;

@@ -123,7 +123,7 @@ func (g *GlobalContext) Delete(key string) {
 	g.mu.Unlock()
 }
 
-// Snapshot returns a shallow copy of all key/value pairs currently in the global context.
+// Snapshot returns a deep copy of all key/value pairs currently in the global context.
 func (g *GlobalContext) Snapshot() entity.Json {
 	if g == nil {
 		return nil
@@ -132,9 +132,22 @@ func (g *GlobalContext) Snapshot() entity.Json {
 	defer g.mu.RUnlock()
 	cp := make(entity.Json, len(g.data))
 	for k, v := range g.data {
-		cp[k] = v
+		cp[k] = deepCloneValue(v)
 	}
 	return cp
+}
+
+func (g *GlobalContext) replaceAll(next entity.Json) {
+	if g == nil {
+		return
+	}
+	cloned := deepCloneJsonMap(next)
+	if cloned == nil {
+		cloned = make(entity.Json)
+	}
+	g.mu.Lock()
+	g.data = cloned
+	g.mu.Unlock()
 }
 
 // GlobalContextFrom returns the workflow's shared *GlobalContext attached to ctx,

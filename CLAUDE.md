@@ -12,29 +12,39 @@
 yaaf-common-wf/
 ├── model/                 # Persistent BaseEntityEx entities, @Data structs, and @Enum codes (1 type per file)
 │   ├── WorkflowDefinition.go   # @Entity: wf_def  (StartStepId, Config []Tuple[string,string], Context Json, Steps, Transitions)
+│   ├── WorkflowTemplate.go     # @Entity: wf_tmpl (Category, Vendor, SampleInput, Config []Tuple[string,string], Steps, Transitions)
 │   ├── WorkflowInstance.go     # @Entity: wf_inst (Status, Input, Output, Context, Steps, timestamps)
 │   ├── StepDefinition.go       # @Data (Id, Name, Type, Task, FailFast, DelayMs, TimeoutMs, MaxRetries, RetryDelayMs, Config, SetContext)
-│   ├── StepInstance.go         # @Data (per-step execution log: Input, Output, Status, RetryCount, DurationMs)
+│   ├── StepInstance.go         # @Data (per-step trace: Input, Output, Variables, ContextBefore, Context, NextStepId, Mocked, Status)
 │   ├── Transition.go           # @Data (From, To, Condition, IsDefault)
 │   ├── InstanceFilter.go       # @Data (WorkflowId, Status, Limit, Offset)
+│   ├── TemplateFilter.go       # @Data (Category, Vendor, Search, Limit, Offset)
+│   ├── DebugPausedStep.go      # @Data (paused step payload, variables, resolvedPreview, editable Input & Context)
+│   ├── DebugSnapshot.go        # @Data (interactive debug session state, breakpoints, pausedStep, Instance)
 │   ├── StepTypeCode.go         # @Enum (UNDEFINED=0, TASK=1, FORK=2, JOIN=3, INITIAL=4, FINAL=5)
-│   └── WorkflowStatusCode.go   # @Enum (UNDEFINED=0, PENDING=1, RUNNING=2, COMPLETED=3, FAILED=4, CANCELED=5)
+│   ├── TemplateCategory.go     # @Enum ("Event", "Alert", "Insight", "Action")
+│   └── WorkflowStatusCode.go   # @Enum (UNDEFINED=0, PENDING=1, RUNNING=2, COMPLETED=3, FAILED=4, CANCELED=5, PAUSED=6)
 ├── workflow/              # Core engine, builder, JSON codec, validator, task registry, config & global context
 │   ├── engine.go               # Controller executing DAGs (Run, RunByID, Start, Cancel, GetInstance, ListInstances)
+│   ├── debug.go                # Interactive step-by-step debugger (StartDebug, DebugSession, StepNext, Continue, Stop)
 │   ├── builder.go              # Fluent programmatic WorkflowBuilder + StepOptions
 │   ├── task.go                 # TaskFunc, TypedTask[In, Out], TaskRegistry (tasks + conditions)
 │   ├── condition.go            # ConditionFunc, TypedCondition[In], built-in JSON expression evaluator
 │   ├── config.go               # Context helpers for read-only Config (config.XXX) & step config variables
 │   ├── context.go              # Thread-safe shared mutable workflow Context (ctx.XXX: SetVar / GetVar* / DeleteVar)
 │   ├── codec.go                # ToJSON, FromJSON, SaveToFile, LoadFromFile
-│   ├── validate.go             # Structural & DAG cycle validation (ValidateDefinition, ValidateDefinitionTasks)
-│   ├── store.go                # Store, InstanceStore, DefinitionStore interfaces
+│   ├── validate.go             # Structural & DAG cycle validation (ValidateDefinition, ValidateTemplate)
+│   ├── store.go                # Store, InstanceStore, DefinitionStore, TemplateStore interfaces
 │   └── errors.go               # Sentinel errors
 ├── store/yaafdb/          # Persistence adapter backed by yaaf-common/database.IDatabase
 ├── tasks/                 # Predefined, ready-to-use task packages (1 subfolder per task + README.md)
 │   ├── tasks.go                # RegisterAll(reg) / MustRegisterAll(reg) + task name constants
 │   ├── http/                   # "http.request" — HTTP/REST client task
 │   ├── smtp/                   # "smtp.send" — SMTP email task
+│   ├── messaging/              # "mq.publish" — Message bus publish/push task (IMessageBus)
+│   ├── database/               # "db.query" — SQL query/exec task (IDatabase / Postgres / SQLite)
+│   ├── cache/                  # "cache.op" — Key-value & hash cache task (IDataCache)
+│   ├── ai/                     # "ai.prompt" — LLM prompt task (OpenAI, Gemini, Anthropic, Ollama)
 │   ├── jsonmap/                # "json.map" — JSON field mapper/reshaper
 │   ├── template/               # "template.render" — Go text/html template renderer
 │   └── notify/                 # "notify.webhook", "notify.slack", "notify.teams"

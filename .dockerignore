@@ -1,0 +1,22 @@
+# Version control & editor artifacts
+.git
+.gitignore
+.idea
+.vscode
+.DS_Store
+.env
+*.swp
+
+# Go build & test artifacts
+*.exe
+*.test
+*.out
+coverage.*
+profile.cov
+go.work
+go.work.sum
+
+# Angular dependencies & previous local build outputs (rebuilt cleanly inside Docker)
+examples/ui/node_modules
+examples/ui/dist
+examples/ui/.angular

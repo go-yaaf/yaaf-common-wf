@@ -5,7 +5,6 @@ import (
 	"flag"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -13,39 +12,41 @@ import (
 )
 
 func main() {
-	defaultPort := 8080
-	if envPort := os.Getenv("PORT"); envPort != "" {
-		if p, err := strconv.Atoi(envPort); err == nil && p > 0 {
-			defaultPort = p
-		}
-	}
-	defaultUIDir := "examples/ui/dist/yaaf-wf-ui/browser"
-	if envUI := os.Getenv("UI_DIR"); envUI != "" {
-		defaultUIDir = envUI
-	}
-	port := flag.Int("port", defaultPort, "HTTP port to listen on")
-	uiDir := flag.String("ui-dir", defaultUIDir, "Path to built Angular UI directory to serve on /")
+	cfg := LoadServerConfigFromEnv()
+
+	port := flag.Int("port", cfg.Port, "HTTP port to listen on (env: PORT)")
+	uiDir := flag.String("ui-dir", cfg.UIDir, "Path to built Angular UI directory to serve on / (env: UI_DIR)")
+	dbURI := flag.String("db-uri", cfg.DatabaseURI, "Workflow database URI (e.g. postgresql://... or empty for in-memory; env: DATABASE_URI)")
+	seed := flag.Bool("seed", cfg.SeedData, "Seed sample workflows and templates when absent (env: SEED_DATA)")
 	flag.Parse()
 
-	app, err := NewApplicationWithUI(*uiDir)
+	cfg.Port = *port
+	cfg.UIDir = *uiDir
+	cfg.DatabaseURI = *dbURI
+	cfg.SeedData = *seed
+
+	logger.SetLevel(cfg.LogLevel)
+	logger.EnableJsonFormat(cfg.LogJSONFormat)
+
+	app, err := NewApplicationWithConfig(cfg)
 	if err != nil {
 		logger.Fatal("failed to initialize application: %s", err.Error())
 		return
 	}
 
-	// Listen for SIGINT/SIGTERM for graceful shutdown.
+	// Listen for SIGINT/SIGTERM for graceful shutdown (Cloud Run allows 10s after SIGTERM).
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
 	go func() {
-		if err := app.Start(*port); err != nil {
+		if err := app.Start(cfg.Port); err != nil {
 			logger.Fatal("REST server error: %s", err.Error())
 		}
 	}()
 
 	<-stop
 	logger.Info("Shutting down Workflow REST server...")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := app.Close(ctx); err != nil {
 		logger.Error("shutdown error: %s", err.Error())

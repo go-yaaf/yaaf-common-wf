@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/go-yaaf/yaaf-common/database"
@@ -23,9 +24,8 @@ func WithShardKey(key string) Option {
 	}
 }
 
-// Store implements both workflow.InstanceStore and workflow.DefinitionStore
-// backed directly by a yaaf-common database.IDatabase using model.WorkflowInstance
-// and model.WorkflowDefinition BaseEntityEx entities.
+// Store implements workflow.InstanceStore, workflow.DefinitionStore, and workflow.TemplateStore
+// backed directly by a yaaf-common database.IDatabase.
 type Store struct {
 	mu       sync.RWMutex
 	db       database.IDatabase
@@ -35,6 +35,7 @@ type Store struct {
 var (
 	_ workflow.InstanceStore   = (*Store)(nil)
 	_ workflow.DefinitionStore = (*Store)(nil)
+	_ workflow.TemplateStore   = (*Store)(nil)
 )
 
 // NewStore creates a new yaaf-common IDatabase-backed workflow store.
@@ -56,9 +57,11 @@ func (s *Store) InitDDL() error {
 
 	instTable := model.NewWorkflowInstance().TABLE()
 	defTable := model.NewWorkflowDefinition().TABLE()
+	tmplTable := model.NewWorkflowTemplate().TABLE()
 	ddl := map[string][]string{
 		instTable: {"workflowId", "status", "startedOn"},
 		defTable:  {"name", "version"},
+		tmplTable: {"name", "category", "vendor"},
 	}
 	return s.db.ExecuteDDL(ddl)
 }
@@ -272,6 +275,148 @@ func (s *Store) DeleteDefinition(_ context.Context, id string) error {
 	}
 	if err := s.db.Delete(model.NewWorkflowDefinition, id, s.keys()...); err != nil {
 		return fmt.Errorf("yaafdb: delete definition %q: %w", id, err)
+	}
+	return nil
+}
+
+// SaveTemplate validates and upserts a model.WorkflowTemplate in the database.
+func (s *Store) SaveTemplate(_ context.Context, tmpl *model.WorkflowTemplate) error {
+	if err := workflow.ValidateTemplate(tmpl); err != nil {
+		return err
+	}
+	cp := *tmpl
+	if normCat, ok := model.TemplateCategories.Normalize(cp.Category); ok {
+		cp.Category = normCat
+	}
+	cp.Config = append([]entity.Tuple[string, string](nil), tmpl.Config...)
+	if tmpl.Context != nil {
+		cpCtx := make(entity.Json, len(tmpl.Context))
+		for k, v := range tmpl.Context {
+			cpCtx[k] = v
+		}
+		cp.Context = cpCtx
+	}
+	if cp.CreatedOn == 0 {
+		cp.CreatedOn = entity.Now()
+	}
+	cp.UpdatedOn = entity.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Upsert(&cp)
+	if err != nil {
+		return fmt.Errorf("yaafdb: upsert template %q: %w", tmpl.Id, err)
+	}
+	return nil
+}
+
+// GetTemplate retrieves a model.WorkflowTemplate by ID.
+func (s *Store) GetTemplate(_ context.Context, id string) (*model.WorkflowTemplate, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	exists, err := s.db.Exists(model.NewWorkflowTemplate, id, s.keys()...)
+	if err != nil {
+		return nil, fmt.Errorf("yaafdb: check template %q: %w", id, err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("%w: %s", workflow.ErrTemplateNotFound, id)
+	}
+
+	ent, err := s.db.Get(model.NewWorkflowTemplate, id, s.keys()...)
+	if err != nil {
+		return nil, fmt.Errorf("yaafdb: get template %q: %w", id, err)
+	}
+	tmpl, ok := ent.(*model.WorkflowTemplate)
+	if !ok || tmpl == nil {
+		return nil, fmt.Errorf("%w: %s", workflow.ErrTemplateNotFound, id)
+	}
+	return tmpl, nil
+}
+
+// ListTemplates queries model.WorkflowTemplate entities matching filter criteria, sorted by Name then Id.
+func (s *Store) ListTemplates(_ context.Context, filter model.TemplateFilter) ([]*model.WorkflowTemplate, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	entities, _, err := s.db.Query(model.NewWorkflowTemplate).Find(s.keys()...)
+	if err != nil {
+		return nil, fmt.Errorf("yaafdb: list templates: %w", err)
+	}
+
+	catFilter := strings.ToLower(strings.TrimSpace(filter.Category))
+	vendorFilter := strings.ToLower(strings.TrimSpace(filter.Vendor))
+	searchFilter := strings.ToLower(strings.TrimSpace(filter.Search))
+
+	results := make([]*model.WorkflowTemplate, 0, len(entities))
+	for _, ent := range entities {
+		tmpl, ok := ent.(*model.WorkflowTemplate)
+		if !ok || tmpl == nil {
+			continue
+		}
+		if catFilter != "" && strings.ToLower(strings.TrimSpace(tmpl.Category)) != catFilter {
+			continue
+		}
+		if vendorFilter != "" && !strings.Contains(strings.ToLower(tmpl.Vendor), vendorFilter) {
+			continue
+		}
+		if searchFilter != "" && !templateMatchesSearch(tmpl, searchFilter) {
+			continue
+		}
+		results = append(results, tmpl)
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Name == results[j].Name {
+			return results[i].Id < results[j].Id
+		}
+		return results[i].Name < results[j].Name
+	})
+
+	if filter.Offset > 0 {
+		if filter.Offset >= len(results) {
+			return []*model.WorkflowTemplate{}, nil
+		}
+		results = results[filter.Offset:]
+	}
+	if filter.Limit > 0 && filter.Limit < len(results) {
+		results = results[:filter.Limit]
+	}
+
+	return results, nil
+}
+
+func templateMatchesSearch(tmpl *model.WorkflowTemplate, q string) bool {
+	if strings.Contains(strings.ToLower(tmpl.Id), q) ||
+		strings.Contains(strings.ToLower(tmpl.Name), q) ||
+		strings.Contains(strings.ToLower(tmpl.Description), q) ||
+		strings.Contains(strings.ToLower(tmpl.Category), q) ||
+		strings.Contains(strings.ToLower(tmpl.Vendor), q) {
+		return true
+	}
+	for _, cfg := range tmpl.Config {
+		if strings.Contains(strings.ToLower(cfg.Key), q) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeleteTemplate deletes a model.WorkflowTemplate by ID.
+func (s *Store) DeleteTemplate(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	exists, err := s.db.Exists(model.NewWorkflowTemplate, id, s.keys()...)
+	if err != nil {
+		return fmt.Errorf("yaafdb: check template %q: %w", id, err)
+	}
+	if !exists {
+		return fmt.Errorf("%w: %s", workflow.ErrTemplateNotFound, id)
+	}
+	if err := s.db.Delete(model.NewWorkflowTemplate, id, s.keys()...); err != nil {
+		return fmt.Errorf("yaafdb: delete template %q: %w", id, err)
 	}
 	return nil
 }

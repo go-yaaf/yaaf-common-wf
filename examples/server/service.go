@@ -75,6 +75,9 @@ func (s *WorkflowService) CreateDefinition(ctx context.Context, def *model.Workf
 	if def.StartStepId == "" && len(def.Steps) > 0 {
 		def.StartStepId = def.Steps[0].Id
 	}
+	if strings.TrimSpace(def.Version) == "" {
+		def.Version = "1.0"
+	}
 	if err := workflow.ValidateDefinition(def); err != nil {
 		return nil, err
 	}
@@ -100,6 +103,9 @@ func (s *WorkflowService) UpdateDefinition(ctx context.Context, id string, def *
 		return nil, err
 	}
 	def.CreatedOn = existing.CreatedOn
+	if strings.TrimSpace(def.Version) == "" {
+		def.Version = "1.0"
+	}
 	if err := workflow.ValidateDefinition(def); err != nil {
 		return nil, err
 	}
@@ -117,6 +123,91 @@ func (s *WorkflowService) DeleteDefinition(ctx context.Context, id string) error
 // ValidateDefinition checks structural integrity and whether all referenced tasks are registered.
 func (s *WorkflowService) ValidateDefinition(def *model.WorkflowDefinition) error {
 	return workflow.ValidateDefinitionTasks(def, s.registry)
+}
+
+// endregion
+
+// region Template operations ------------------------------------------------------------------------------------------
+
+// ListTemplates returns workflow templates filtered by optional category, vendor, and search text, paginated.
+func (s *WorkflowService) ListTemplates(ctx context.Context, category, vendor, search string, page, size int) ([]*model.WorkflowTemplate, int, error) {
+	all, err := s.store.ListTemplates(ctx, model.TemplateFilter{
+		Category: category,
+		Vendor:   vendor,
+		Search:   search,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	total := len(all)
+	return paginateSlice(all, page, size), total, nil
+}
+
+// GetTemplate fetches a single workflow template by ID.
+func (s *WorkflowService) GetTemplate(ctx context.Context, id string) (*model.WorkflowTemplate, error) {
+	return s.store.GetTemplate(ctx, id)
+}
+
+// CreateTemplate validates and persists a new workflow template.
+func (s *WorkflowService) CreateTemplate(ctx context.Context, tmpl *model.WorkflowTemplate) (*model.WorkflowTemplate, error) {
+	if tmpl == nil {
+		return nil, fmt.Errorf("%w: request body is empty", workflow.ErrInvalidTemplate)
+	}
+	if strings.TrimSpace(tmpl.Id) == "" {
+		tmpl.Id = entity.GUID()
+	}
+	if tmpl.StartStepId == "" && len(tmpl.Steps) > 0 {
+		tmpl.StartStepId = tmpl.Steps[0].Id
+	}
+	if strings.TrimSpace(tmpl.Version) == "" {
+		tmpl.Version = "1.0"
+	}
+	if normCat, ok := model.TemplateCategories.Normalize(tmpl.Category); ok {
+		tmpl.Category = normCat
+	}
+	if err := workflow.ValidateTemplateTasks(tmpl, s.registry); err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetTemplate(ctx, tmpl.Id); err == nil {
+		return nil, fmt.Errorf("workflow template %q already exists", tmpl.Id)
+	}
+	if err := s.store.SaveTemplate(ctx, tmpl); err != nil {
+		return nil, err
+	}
+	return s.store.GetTemplate(ctx, tmpl.Id)
+}
+
+// UpdateTemplate validates and updates an existing workflow template.
+func (s *WorkflowService) UpdateTemplate(ctx context.Context, id string, tmpl *model.WorkflowTemplate) (*model.WorkflowTemplate, error) {
+	if tmpl == nil {
+		return nil, fmt.Errorf("%w: request body is empty", workflow.ErrInvalidTemplate)
+	}
+	if id != "" {
+		tmpl.Id = id
+	}
+	existing, err := s.store.GetTemplate(ctx, tmpl.Id)
+	if err != nil {
+		return nil, err
+	}
+	tmpl.CreatedOn = existing.CreatedOn
+	if strings.TrimSpace(tmpl.Version) == "" {
+		tmpl.Version = "1.0"
+	}
+	if normCat, ok := model.TemplateCategories.Normalize(tmpl.Category); ok {
+		tmpl.Category = normCat
+	}
+	if err := workflow.ValidateTemplateTasks(tmpl, s.registry); err != nil {
+		return nil, err
+	}
+	if err := s.store.SaveTemplate(ctx, tmpl); err != nil {
+		return nil, err
+	}
+	return s.store.GetTemplate(ctx, tmpl.Id)
+}
+
+// DeleteTemplate removes a workflow template by ID.
+func (s *WorkflowService) DeleteTemplate(ctx context.Context, id string) error {
+	return s.store.DeleteTemplate(ctx, id)
 }
 
 // endregion
@@ -168,6 +259,89 @@ func (s *WorkflowService) CancelInstance(id string) error {
 	return s.engine.Cancel(id)
 }
 
+// StartDebugRequest configures a new interactive workflow debug session for a draft or stored workflow.
+type StartDebugRequest struct {
+	WorkflowId      string                    `json:"workflowId,omitempty"`
+	Definition      *model.WorkflowDefinition `json:"definition,omitempty"`
+	Input           json.RawMessage           `json:"input,omitempty"`
+	Breakpoints     []string                  `json:"breakpoints,omitempty"`
+	RunToBreakpoint bool                      `json:"runToBreakpoint,omitempty"`
+}
+
+// StartDebug starts an interactive step-by-step debug session for a draft Definition or stored WorkflowId.
+func (s *WorkflowService) StartDebug(ctx context.Context, req StartDebugRequest) (*model.DebugSnapshot, error) {
+	opts := []workflow.DebugOption{
+		workflow.WithBreakpoints(req.Breakpoints...),
+		workflow.WithPauseImmediately(!req.RunToBreakpoint),
+	}
+	input := req.Input
+	if len(input) == 0 {
+		input = json.RawMessage(`{}`)
+	}
+
+	var (
+		session *workflow.DebugSession
+		err     error
+	)
+	if req.Definition != nil {
+		session, err = s.engine.StartDebug(ctx, req.Definition, input, opts...)
+	} else if strings.TrimSpace(req.WorkflowId) != "" {
+		session, err = s.engine.StartDebugByID(ctx, req.WorkflowId, input, opts...)
+	} else {
+		return nil, fmt.Errorf("%w: either workflowId or definition is required", workflow.ErrInvalidDefinition)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return session.Snapshot(), nil
+}
+
+// ListDebugSessions lists active and recently finished debug session snapshots.
+func (s *WorkflowService) ListDebugSessions() []*model.DebugSnapshot {
+	return s.engine.ListDebugSessions()
+}
+
+// GetDebugSession returns the snapshot of a tracked debug session.
+func (s *WorkflowService) GetDebugSession(sessionID string) (*model.DebugSnapshot, error) {
+	session, err := s.engine.GetDebugSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return session.Snapshot(), nil
+}
+
+// StepDebugSession executes the next paused step of a debug session.
+func (s *WorkflowService) StepDebugSession(ctx context.Context, sessionID string, input workflow.DebugStepInput) (*model.DebugSnapshot, error) {
+	session, err := s.engine.GetDebugSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return session.StepNext(ctx, input)
+}
+
+// ContinueDebugSession resumes a paused debug session until the next breakpoint or completion.
+func (s *WorkflowService) ContinueDebugSession(ctx context.Context, sessionID string) (*model.DebugSnapshot, error) {
+	session, err := s.engine.GetDebugSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return session.Continue(ctx)
+}
+
+// UpdateDebugBreakpoints replaces the active breakpoints on a debug session.
+func (s *WorkflowService) UpdateDebugBreakpoints(sessionID string, breakpoints []string) (*model.DebugSnapshot, error) {
+	session, err := s.engine.GetDebugSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return session.SetBreakpoints(breakpoints), nil
+}
+
+// StopDebugSession aborts and removes a tracked debug session.
+func (s *WorkflowService) StopDebugSession(sessionID string) (*model.DebugSnapshot, error) {
+	return s.engine.RemoveDebugSession(sessionID)
+}
+
 // DeleteInstance removes a workflow instance record from storage.
 func (s *WorkflowService) DeleteInstance(ctx context.Context, id string) error {
 	return s.store.DeleteInstance(ctx, id)
@@ -179,10 +353,11 @@ func (s *WorkflowService) DeleteInstance(ctx context.Context, id string) error {
 
 // TaskCatalog describes registered tasks and enum codes for frontend workflow builders.
 type TaskCatalog struct {
-	Tasks        []string       `json:"tasks"`
-	StepTypes    map[string]int `json:"stepTypes"`
-	TriggerTypes map[string]int `json:"triggerTypes"`
-	StatusCodes  map[string]int `json:"statusCodes"`
+	Tasks              []string       `json:"tasks"`
+	StepTypes          map[string]int `json:"stepTypes"`
+	TriggerTypes       map[string]int `json:"triggerTypes"`
+	StatusCodes        map[string]int `json:"statusCodes"`
+	TemplateCategories []string       `json:"templateCategories"`
 }
 
 // GetCatalog returns registered tasks and enum code mappings.
@@ -207,6 +382,13 @@ func (s *WorkflowService) GetCatalog() TaskCatalog {
 			"COMPLETED": model.WorkflowStatusCodes.COMPLETED,
 			"FAILED":    model.WorkflowStatusCodes.FAILED,
 			"CANCELED":  model.WorkflowStatusCodes.CANCELED,
+			"PAUSED":    model.WorkflowStatusCodes.PAUSED,
+		},
+		TemplateCategories: []string{
+			model.TemplateCategories.EVENT,
+			model.TemplateCategories.ALERT,
+			model.TemplateCategories.INSIGHT,
+			model.TemplateCategories.ACTION,
 		},
 	}
 }
@@ -232,5 +414,8 @@ func paginateSlice[T any](items []T, page, size int) []T {
 }
 
 func isNotFoundErr(err error) bool {
-	return errors.Is(err, workflow.ErrDefinitionNotFound) || errors.Is(err, workflow.ErrInstanceNotFound)
+	return errors.Is(err, workflow.ErrDefinitionNotFound) ||
+		errors.Is(err, workflow.ErrTemplateNotFound) ||
+		errors.Is(err, workflow.ErrInstanceNotFound) ||
+		errors.Is(err, workflow.ErrDebugSessionNotFound)
 }

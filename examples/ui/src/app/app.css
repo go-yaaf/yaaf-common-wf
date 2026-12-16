@@ -76,6 +76,16 @@ f-flow {
   letter-spacing: -0.2px;
 }
 
+.active-wf-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Floating Side Panels */
 .floating-panel {
   position: absolute;
@@ -277,6 +287,42 @@ f-flow {
 .cat-smtp .palette-icon {
   background: #e0f2fe;
   color: #0284c7;
+}
+
+.ai-node.cat-mq {
+  border-top-color: #0d9488;
+}
+.cat-mq .ai-node-icon,
+.cat-mq .palette-icon {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.ai-node.cat-db {
+  border-top-color: #059669;
+}
+.cat-db .ai-node-icon,
+.cat-db .palette-icon {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.ai-node.cat-cache {
+  border-top-color: #e11d48;
+}
+.cat-cache .ai-node-icon,
+.cat-cache .palette-icon {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.ai-node.cat-ai {
+  border-top-color: #9333ea;
+}
+.cat-ai .ai-node-icon,
+.cat-ai .palette-icon {
+  background: #f3e8ff;
+  color: #7e22ce;
 }
 
 .ai-node.cat-map {
@@ -632,6 +678,49 @@ f-flow {
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22), var(--shadow-node);
 }
 
+.status-paused {
+  border-color: #f59e0b !important;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.34), var(--shadow-node) !important;
+}
+
+.bp-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.35;
+  transition: opacity 0.12s, background 0.12s, border-color 0.12s, transform 0.12s;
+}
+
+.ai-node:hover .bp-dot,
+.circle-node-wrap:hover .bp-dot,
+.bp-dot.bp-active {
+  opacity: 1;
+}
+
+.bp-dot.bp-active {
+  background: #ef4444;
+  border-color: #b91c1c;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.22);
+}
+
+.bp-dot-float {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  z-index: 6;
+}
+
+.panel-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Top & Bottom Ring Ports (Top-to-Bottom flow) */
 .node-port {
   position: absolute;
@@ -720,10 +809,6 @@ f-flow {
   box-shadow: var(--shadow-float);
 }
 
-.controls-raised {
-  bottom: 258px;
-}
-
 /* Inspector Panel */
 .panel-header {
   display: flex;
@@ -788,59 +873,4 @@ f-flow {
 .route-arrow {
   color: var(--accent);
   font-size: 11px;
-}
-
-/* PrimeNG Bottom Drawer Content */
-.drawer-headless {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding: 10px 14px 12px;
-  box-sizing: border-box;
-}
-
-.drawer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.drawer-grid {
-  flex: 1;
-  display: flex;
-  gap: 12px;
-  height: auto;
-  min-height: 0;
-}
-
-.drawer-pane {
-  flex: 1;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.drawer-pane-wide {
-  flex: 1.4;
-}
-
-.drawer-input {
-  flex: 1;
-  resize: none;
-}
-
-.code-box {
-  flex: 1;
-  background: #f8fafc;
-  color: #0f172a;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  margin: 0;
-  overflow: auto;
 }

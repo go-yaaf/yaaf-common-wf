@@ -1,0 +1,464 @@
+<div class="drawer-headless">
+  <!-- Top Drag-to-Resize Splitter Line -->
+  <div
+    class="drawer-resize-handle"
+    [class.is-resizing]="resizing()"
+    title="Drag to resize · Double-click to reset to 50%"
+    (pointerdown)="onResizePointerDown($event)"
+    (pointermove)="onResizePointerMove($event)"
+    (pointerup)="onResizePointerUp($event)"
+    (pointercancel)="onResizePointerUp($event)"
+    (dblclick)="onResizeDoubleClick()"
+  >
+    <span class="drawer-resize-grip"></span>
+  </div>
+
+  <!-- Compact Top Action Toolbar -->
+  <div class="drawer-toolbar">
+    <div class="toolbar-left">
+      <p-button
+        [label]="running() ? 'Running...' : 'Execute'"
+        icon="pi pi-play"
+        severity="success"
+        size="small"
+        [loading]="running()"
+        [disabled]="debugBusy() || isSessionActive()"
+        (onClick)="executeWorkflow.emit()"
+      />
+      <p-button
+        [label]="isSessionActive() ? 'Restart Debug' : 'Start Debug'"
+        icon="pi pi-bug"
+        severity="warn"
+        [outlined]="isSessionActive()"
+        size="small"
+        [loading]="debugBusy() && !isSessionActive()"
+        [disabled]="running()"
+        (onClick)="startDebug.emit()"
+      />
+
+      @if (isSessionActive()) {
+        <span class="toolbar-sep"></span>
+        <p-button
+          [label]="mockEnabled() ? 'Step (Mocked)' : 'Step Over'"
+          icon="pi pi-step-forward"
+          severity="primary"
+          size="small"
+          [loading]="debugBusy()"
+          [disabled]="!isPaused()"
+          (onClick)="onStepClick()"
+        />
+        <p-button
+          label="Continue"
+          icon="pi pi-forward"
+          severity="success"
+          [outlined]="true"
+          size="small"
+          [disabled]="!isPaused() || debugBusy()"
+          (onClick)="continueDebug.emit()"
+        />
+        <p-button
+          label="Stop"
+          icon="pi pi-stop-circle"
+          severity="danger"
+          [outlined]="true"
+          size="small"
+          [disabled]="debugBusy()"
+          (onClick)="stopDebug.emit()"
+        />
+      }
+    </div>
+
+    <div class="toolbar-right">
+      @if (pausedStep(); as p) {
+        <p-tag [value]="'PAUSED @ ' + p.stepId" severity="warn" />
+        @if ((debugSession()?.waitingCount ?? 0) > 1) {
+          <span class="meta-pill">{{ debugSession()?.waitingCount }} branches queued</span>
+        }
+      } @else if (activeInstance(); as inst) {
+        <p-tag [value]="statusLabel(inst.status)" [severity]="statusSeverity(inst.status)" />
+      }
+      @if (breakpoints().length > 0) {
+        <span class="meta-pill bp-pill">● {{ breakpoints().length }} breakpoint{{ breakpoints().length === 1 ? '' : 's' }}</span>
+      }
+      <p-button
+        [label]="leftMode() === 'input' ? 'Trace (' + (activeInstance()?.steps?.length ?? 0) + ')' : 'Run Input'"
+        [icon]="leftMode() === 'input' ? 'pi pi-list' : 'pi pi-sliders-h'"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        (onClick)="leftMode.set(leftMode() === 'input' ? 'steps' : 'input')"
+      />
+      <p-button
+        icon="pi pi-times"
+        [text]="true"
+        [rounded]="true"
+        severity="secondary"
+        size="small"
+        pTooltip="Close panel"
+        tooltipPosition="top"
+        (onClick)="closeDrawer.emit()"
+      />
+    </div>
+  </div>
+
+  <!-- Split Execution & Step Inspector Workspace -->
+  <div class="drawer-body">
+    <!-- Left Column: Step Trace or Initial Run Input -->
+    <div class="trace-sidebar">
+      @if (leftMode() === 'input') {
+        <div class="pane-head">
+          <span class="group-label">Initial Input JSON</span>
+          <p-button
+            icon="pi pi-cog"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            severity="secondary"
+            pTooltip="Open JSON Editor"
+            tooltipPosition="top"
+            (onClick)="openRunInputModal()"
+          />
+        </div>
+        <textarea
+          pTextarea
+          pSize="small"
+          [fluid]="true"
+          rows="8"
+          class="mono-area full-textarea"
+          [ngModel]="runInputText()"
+          (ngModelChange)="runInputTextChange.emit($event)"
+        ></textarea>
+      } @else {
+        <div class="pane-head">
+          <span class="group-label">Execution Steps ({{ activeInstance()?.steps?.length ?? 0 }})</span>
+          @if (pausedStep()) {
+            <span class="live-dot">LIVE</span>
+          }
+        </div>
+        <div class="trace-list">
+          @for (s of activeInstance()?.steps ?? []; track $index) {
+            <button
+              type="button"
+              class="trace-row"
+              [class.trace-row-active]="selectedTraceKey() === $index"
+              (click)="selectTraceItem($index, s.stepId)"
+            >
+              <div class="trace-row-top">
+                <span class="trace-step-id">{{ $index + 1 }}. {{ s.stepId }}</span>
+                <div class="trace-badges">
+                  @if (s.mocked) {
+                    <span class="mini-badge mock-badge">MOCK</span>
+                  }
+                  <p-tag [value]="statusLabel(s.status)" [severity]="statusSeverity(s.status)" />
+                </div>
+              </div>
+              <div class="trace-row-sub">
+                <span>{{ s.task || stepTypeLabel(s.stepType) }}</span>
+                @if (s.branch) {
+                  <span>· {{ s.branch }}</span>
+                }
+                <span>· {{ s.durationMs ?? 0 }}ms</span>
+              </div>
+            </button>
+          }
+
+          @if (pausedStep(); as p) {
+            <button
+              type="button"
+              class="trace-row trace-row-paused"
+              [class.trace-row-active]="selectedTraceKey() === 'paused'"
+              (click)="selectTraceItem('paused', p.stepId)"
+            >
+              <div class="trace-row-top">
+                <span class="trace-step-id">▶ {{ p.stepId }}</span>
+                <p-tag value="NEXT" severity="warn" />
+              </div>
+              <div class="trace-row-sub">
+                <span>{{ p.task || stepTypeLabel(p.stepType) }}</span>
+                @if (p.branch) {
+                  <span>· {{ p.branch }}</span>
+                }
+                <span>· Waiting for Step/Continue</span>
+              </div>
+            </button>
+          }
+
+          @if (activeInstance(); as inst) {
+            @if (!pausedStep()) {
+              <button
+                type="button"
+                class="trace-row trace-row-summary"
+                [class.trace-row-active]="selectedTraceKey() === 'summary'"
+                (click)="selectTraceItem('summary')"
+              >
+                <div class="trace-row-top">
+                  <span class="trace-step-id">Final Result</span>
+                  <p-tag [value]="statusLabel(inst.status)" [severity]="statusSeverity(inst.status)" />
+                </div>
+                <div class="trace-row-sub">Workflow output &amp; final ctx</div>
+              </button>
+            }
+          }
+
+          @if (!activeInstance() && !pausedStep()) {
+            <div class="empty-trace">
+              Click <strong>Start Debug</strong> to step through this draft workflow, or <strong>Execute</strong> to run it immediately.
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <!-- Right Column: Tabbed Inspector (Input & Output / Step Variables & Preview / Global Context) -->
+    <div class="inspector-main">
+      @if (inspectedSummary()) {
+        @if (activeInstance(); as inst) {
+          <div class="two-col-grid">
+            <div class="sub-pane">
+              <div class="pane-head">
+                <span class="group-label">Workflow Input</span>
+              </div>
+              <pre class="code-box">{{ formatJSON(inst.input) }}</pre>
+            </div>
+            <div class="sub-pane">
+              <div class="pane-head">
+                <span class="group-label">{{ inst.error ? 'Workflow Error' : 'Final Output' }}</span>
+                <p-tag [value]="statusLabel(inst.status)" [severity]="statusSeverity(inst.status)" />
+              </div>
+              <pre class="code-box" [class.error-box]="!!inst.error">{{ inst.error || formatJSON(inst.output) || '(none)' }}</pre>
+            </div>
+            <div class="sub-pane">
+              <div class="pane-head">
+                <span class="group-label">Final Global Context (ctx.XXX)</span>
+              </div>
+              <pre class="code-box">{{ formatJSON(inst.context ?? {}) }}</pre>
+            </div>
+          </div>
+        } @else {
+          <div class="empty-inspector">
+            Configure initial <strong>Input JSON</strong> on the left and press <strong>Start Debug</strong> (step-by-step) or <strong>Execute</strong>.
+          </div>
+        }
+      } @else {
+        <p-tabs [value]="activeTab()" (valueChange)="onTabChange($event)" class="dbg-tabs">
+          <p-tablist>
+            <p-tab value="io">Input &amp; Output</p-tab>
+            <p-tab value="vars">
+              Variables &amp; Preview
+              @if (unresolvedPlaceholders().length > 0) {
+                <span class="warn-dot" pTooltip="Unresolved placeholders detected">!</span>
+              }
+            </p-tab>
+            <p-tab value="ctx">Global Context (ctx)</p-tab>
+          </p-tablist>
+
+          <p-tabpanels class="dbg-tabpanels">
+            <!-- TAB 1: INPUT & OUTPUT -->
+            <p-tabpanel value="io" class="dbg-tabpanel">
+              @if (inspectingPaused() && pausedStep(); as p) {
+                <div class="two-col-grid">
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <span class="group-label">
+                        Step Input (step.XXX)
+                        @if (inputDirty()) {
+                          <span class="mini-badge dirty-badge">EDITED</span>
+                        }
+                      </span>
+                      <div class="pane-actions">
+                        @if (inputDirty()) {
+                          <p-button
+                            label="Reset"
+                            [text]="true"
+                            size="small"
+                            severity="secondary"
+                            (onClick)="resetEditedInput()"
+                          />
+                        }
+                        <p-button
+                          icon="pi pi-cog"
+                          [text]="true"
+                          [rounded]="true"
+                          size="small"
+                          severity="secondary"
+                          pTooltip="Open JSON Editor"
+                          tooltipPosition="top"
+                          (onClick)="openStepInputModal()"
+                        />
+                      </div>
+                    </div>
+                    <textarea
+                      pTextarea
+                      pSize="small"
+                      [fluid]="true"
+                      class="mono-area full-textarea"
+                      [ngModel]="editedStepInput()"
+                      (ngModelChange)="onStepInputChanged($event)"
+                    ></textarea>
+                  </div>
+
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <div class="p-check-row">
+                        <p-checkbox
+                          inputId="dbg-mock-toggle"
+                          [binary]="true"
+                          [ngModel]="mockEnabled()"
+                          (ngModelChange)="mockEnabled.set($event)"
+                        />
+                        <label for="dbg-mock-toggle">Mock step output (skip real execution)</label>
+                      </div>
+                      @if (mockEnabled()) {
+                        <p-button
+                          icon="pi pi-cog"
+                          [text]="true"
+                          [rounded]="true"
+                          size="small"
+                          severity="secondary"
+                          pTooltip="Open JSON Editor"
+                          tooltipPosition="top"
+                          (onClick)="openMockOutputModal()"
+                        />
+                      }
+                    </div>
+                    @if (mockEnabled()) {
+                      <textarea
+                        pTextarea
+                        pSize="small"
+                        [fluid]="true"
+                        class="mono-area full-textarea"
+                        [ngModel]="mockOutputText()"
+                        (ngModelChange)="mockOutputText.set($event)"
+                      ></textarea>
+                    } @else {
+                      <div class="next-action-box">
+                        <div><strong>Ready to execute:</strong> <code>{{ p.stepId }}</code> ({{ p.task || stepTypeLabel(p.stepType) }})</div>
+                        <div class="hint-line">Press <strong>Step Over</strong> to run this step and capture its output, or enable <strong>Mock step output</strong> to bypass side effects (HTTP / SMTP / Slack / Teams).</div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              } @else if (inspectedHistoricalStep(); as s) {
+                <div class="two-col-grid">
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <span class="group-label">Step Input: {{ s.stepId }}</span>
+                      @if (s.mocked) {
+                        <span class="mini-badge mock-badge">MOCKED</span>
+                      }
+                    </div>
+                    <pre class="code-box">{{ formatJSON(s.input) }}</pre>
+                  </div>
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <span class="group-label">{{ s.error ? 'Step Error' : 'Step Output' }}</span>
+                      <div class="pane-actions">
+                        @if ((s.retryCount ?? 0) > 0) {
+                          <span class="meta-pill">retries: {{ s.retryCount }}</span>
+                        }
+                        @if (s.nextStepId) {
+                          <span class="meta-pill route-meta">→ {{ s.nextStepId }}</span>
+                        }
+                        <span class="meta-pill">{{ s.durationMs ?? 0 }}ms</span>
+                      </div>
+                    </div>
+                    <pre class="code-box" [class.error-box]="!!s.error">{{ s.error || formatJSON(s.output) || '(empty)' }}</pre>
+                  </div>
+                </div>
+              }
+            </p-tabpanel>
+
+            <!-- TAB 2: STEP VARIABLES & RESOLVED PREVIEW -->
+            <p-tabpanel value="vars" class="dbg-tabpanel">
+              <div class="two-col-grid">
+                <div class="sub-pane">
+                  <div class="pane-head">
+                    <span class="group-label">Merged Step Variables (config.XXX + step.config)</span>
+                  </div>
+                  <pre class="code-box">{{ formatJSON({ merged: currentMergedConfig(), globalConfig: currentWorkflowConfig(), stepConfig: currentStepConfig() }) }}</pre>
+                </div>
+
+                <div class="sub-pane">
+                  <div class="pane-head">
+                    <span class="group-label">Resolved Runtime Preview ({{ '{{...}}' }})</span>
+                    @if (unresolvedPlaceholders().length > 0) {
+                      <span class="mini-badge warn-badge">Unresolved: {{ unresolvedPlaceholders().join(', ') }}</span>
+                    }
+                  </div>
+                  <pre class="code-box">{{ formatJSON(currentResolvedPreview() ?? '(no template fields on this step)') }}</pre>
+                </div>
+              </div>
+            </p-tabpanel>
+
+            <!-- TAB 3: GLOBAL CONTEXT (ctx.XXX) -->
+            <p-tabpanel value="ctx" class="dbg-tabpanel">
+              @if (inspectingPaused() && pausedStep()) {
+                <div class="sub-pane full-sub-pane">
+                  <div class="pane-head">
+                    <span class="group-label">
+                      Live Shared Context (ctx.XXX)
+                      @if (contextDirty()) {
+                        <span class="mini-badge dirty-badge">EDITED</span>
+                      }
+                    </span>
+                    <div class="pane-actions">
+                      @if (contextDirty()) {
+                        <p-button
+                          label="Reset"
+                          [text]="true"
+                          size="small"
+                          severity="secondary"
+                          (onClick)="resetEditedContext()"
+                        />
+                      }
+                      <p-button
+                        icon="pi pi-cog"
+                        [text]="true"
+                        [rounded]="true"
+                        size="small"
+                        severity="secondary"
+                        pTooltip="Open JSON Editor"
+                        tooltipPosition="top"
+                        (onClick)="openContextModal()"
+                      />
+                    </div>
+                  </div>
+                  <textarea
+                    pTextarea
+                    pSize="small"
+                    [fluid]="true"
+                    class="mono-area full-textarea"
+                    [ngModel]="editedContext()"
+                    (ngModelChange)="onContextChanged($event)"
+                  ></textarea>
+                </div>
+              } @else if (inspectedHistoricalStep(); as s) {
+                <div class="two-col-grid">
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <span class="group-label">Context Before Step</span>
+                    </div>
+                    <pre class="code-box">{{ formatJSON(s.contextBefore ?? {}) }}</pre>
+                  </div>
+                  <div class="sub-pane">
+                    <div class="pane-head">
+                      <span class="group-label">Context After Step</span>
+                      <div class="diff-chips">
+                        @for (d of contextDiffTags(); track d.key) {
+                          <span class="mini-badge" [class.added-badge]="d.kind === 'added'" [class.changed-badge]="d.kind === 'changed'">
+                            {{ d.kind === 'added' ? '+' : '~' }} {{ d.key }}
+                          </span>
+                        }
+                      </div>
+                    </div>
+                    <pre class="code-box">{{ formatJSON(s.context ?? {}) }}</pre>
+                  </div>
+                </div>
+              }
+            </p-tabpanel>
+          </p-tabpanels>
+        </p-tabs>
+      }
+    </div>
+  </div>
+</div>

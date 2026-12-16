@@ -1,0 +1,107 @@
+package main
+
+import (
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+
+	yaafconfig "github.com/go-yaaf/yaaf-common/config"
+)
+
+// ServerConfig holds runtime configuration injected via environment variables or CLI flags.
+type ServerConfig struct {
+	Port          int
+	UIDir         string
+	DatabaseURI   string // Empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
+	DataCacheURI  string // Optional redis(s)://... -> Redis IDataCache for cache.op
+	MessagingURI  string // Optional redis(s)://... -> Redis IMessageBus for mq.publish and DB notifications
+	ShardKey      string // Optional tenant/shard key passed to yaafdb.WithShardKey
+	SeedData      bool   // Seed starter workflows & templates if absent (default: true)
+	LogLevel      string // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
+	LogJSONFormat bool   // Emit Cloud Run / GCP compatible JSON logs (default: true)
+}
+
+// LoadServerConfigFromEnv builds a ServerConfig from environment variables with Cloud Run-friendly defaults.
+func LoadServerConfigFromEnv() ServerConfig {
+	cfg := ServerConfig{
+		Port:          8080,
+		UIDir:         "examples/ui/dist/yaaf-wf-ui/browser",
+		DatabaseURI:   firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
+		DataCacheURI:  firstNonEmptyEnv("DATACACHE_URI", "WF_DATACACHE_URI"),
+		MessagingURI:  firstNonEmptyEnv("MESSAGING_URI", "WF_MESSAGING_URI"),
+		ShardKey:      strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
+		SeedData:      parseBoolEnv("SEED_DATA", true),
+		LogLevel:      strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
+		LogJSONFormat: parseBoolEnv("LOG_JSON_FORMAT", true),
+	}
+
+	if envPort := strings.TrimSpace(os.Getenv("PORT")); envPort != "" {
+		if p, err := strconv.Atoi(envPort); err == nil && p > 0 {
+			cfg.Port = p
+		}
+	}
+	if envUI, ok := os.LookupEnv("UI_DIR"); ok {
+		cfg.UIDir = strings.TrimSpace(envUI)
+	}
+	if cfg.LogLevel == "" {
+		cfg.LogLevel = "INFO"
+	}
+
+	// Ensure yaaf-common base config singleton stays in sync (used by yaaf-common-postgresql for RDS_INSTANCE_NAME & MAX_DB_CONNECTIONS).
+	yc := yaafconfig.Get()
+	yc.ScanEnvVariables()
+	if cfg.DatabaseURI != "" {
+		yc.AddConfigVar(yaafconfig.CfgDatabaseUri, cfg.DatabaseURI)
+	}
+	if cfg.DataCacheURI != "" {
+		yc.AddConfigVar(yaafconfig.CfgDataCacheUri, cfg.DataCacheURI)
+	}
+	if cfg.MessagingURI != "" {
+		yc.AddConfigVar(yaafconfig.CfgMessagingUri, cfg.MessagingURI)
+	}
+
+	return cfg
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func parseBoolEnv(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if raw == "" {
+		return fallback
+	}
+	switch raw {
+	case "true", "1", "yes", "y", "on":
+		return true
+	case "false", "0", "no", "n", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
+// redactURI masks any password component inside a connection URI so credentials never leak into logs.
+func redactURI(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "<redacted>"
+	}
+	if parsed.User != nil {
+		if _, hasPassword := parsed.User.Password(); hasPassword {
+			parsed.User = url.UserPassword(parsed.User.Username(), "xxxxx")
+		}
+	}
+	return parsed.String()
+}

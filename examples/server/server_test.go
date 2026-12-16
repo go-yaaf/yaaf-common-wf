@@ -56,9 +56,14 @@ func TestServerHealthAndTaskCatalog(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &catalog))
 	assert.Contains(t, catalog.Tasks, "http.request")
 	assert.Contains(t, catalog.Tasks, "smtp.send")
+	assert.Contains(t, catalog.Tasks, "mq.publish")
+	assert.Contains(t, catalog.Tasks, "db.query")
+	assert.Contains(t, catalog.Tasks, "cache.op")
+	assert.Contains(t, catalog.Tasks, "ai.prompt")
 	assert.Contains(t, catalog.Tasks, "json.map")
 	assert.Contains(t, catalog.Tasks, "template.render")
 	assert.Contains(t, catalog.Tasks, "notify.slack")
+	assert.Equal(t, []string{"Event", "Alert", "Insight", "Action"}, catalog.TemplateCategories)
 	assert.Equal(t, model.StepTypeCodes.FORK, catalog.StepTypes["FORK"])
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, catalog.StatusCodes["COMPLETED"])
 }
@@ -237,4 +242,268 @@ func TestServerServesStaticUI(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	rec = doRequest(t, h, http.MethodGet, "/api/v1/tasks", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestServerWorkflowDebugger(t *testing.T) {
+	app, err := NewApplication()
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	h := app.server.Handler()
+
+	// Verify PAUSED status code in catalog
+	rec := doRequest(t, h, http.MethodGet, "/api/v1/tasks", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var catalog TaskCatalog
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &catalog))
+	assert.Equal(t, model.WorkflowStatusCodes.PAUSED, catalog.StatusCodes["PAUSED"])
+
+	// 1. Start debug session on seeded sample-order workflow
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/workflows/sample-order/debug", `{"orderId":"ORD-DBG","amount":199.5}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var snapResp yaafrest.EntityResponse[*model.DebugSnapshot]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	require.NotNil(t, snapResp.Entity)
+	sessionID := snapResp.Entity.SessionId
+	assert.Equal(t, model.WorkflowStatusCodes.PAUSED, snapResp.Entity.Status)
+	require.NotNil(t, snapResp.Entity.PausedStep)
+	assert.Equal(t, "start", snapResp.Entity.PausedStep.StepId)
+
+	// Step past start
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/debug/"+sessionID+"/step", `{}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	assert.Equal(t, model.WorkflowStatusCodes.PAUSED, snapResp.Entity.Status)
+	require.NotNil(t, snapResp.Entity.PausedStep)
+	assert.Equal(t, "ingest", snapResp.Entity.PausedStep.StepId)
+
+	// Update breakpoints to "summary", then Continue to reach summary
+	rec = doRequest(t, h, http.MethodPut, "/api/v1/debug/"+sessionID+"/breakpoints", `{"breakpoints":["summary"]}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/debug/"+sessionID+"/continue", ``)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	assert.Equal(t, model.WorkflowStatusCodes.PAUSED, snapResp.Entity.Status)
+	require.NotNil(t, snapResp.Entity.PausedStep)
+	assert.Equal(t, "summary", snapResp.Entity.PausedStep.StepId)
+
+	// Mock summary step output
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/debug/"+sessionID+"/step", `{"hasMock":true,"mockOutput":{"status":"mocked-ok"}}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	assert.Equal(t, model.WorkflowStatusCodes.PAUSED, snapResp.Entity.Status)
+	require.NotNil(t, snapResp.Entity.PausedStep)
+	assert.Equal(t, "end-fulfilled", snapResp.Entity.PausedStep.StepId)
+
+	// Continue to finish and DELETE session cleanup
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/debug/"+sessionID+"/continue", ``)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, snapResp.Entity.Status)
+	assert.JSONEq(t, `{"status":"mocked-ok"}`, string(snapResp.Entity.Instance.Output))
+
+	rec = doRequest(t, h, http.MethodDelete, "/api/v1/debug/"+sessionID, ``)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// 2. Debug an unsaved draft definition via POST /api/v1/debug and abort it mid-run
+	draftReq := `{
+		"definition": {
+			"id": "draft-dbg",
+			"name": "Draft Debug",
+			"startStepId": "start",
+			"steps": [
+				{"id": "start", "type": 4, "trigger": 1},
+				{"id": "m", "type": 1, "task": "json.map", "config": {"mapping": {"hello": "{{step.who}}"}}},
+				{"id": "end", "type": 5}
+			],
+			"transitions": [
+				{"from": "start", "to": "m"},
+				{"from": "m", "to": "end"}
+			]
+		},
+		"input": {"who": "world"},
+		"breakpoints": ["m"],
+		"runToBreakpoint": true
+	}`
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/debug", draftReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	require.NotNil(t, snapResp.Entity.PausedStep)
+	assert.Equal(t, "m", snapResp.Entity.PausedStep.StepId)
+
+	rec = doRequest(t, h, http.MethodDelete, "/api/v1/debug/"+snapResp.Entity.SessionId, ``)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &snapResp))
+	assert.Equal(t, model.WorkflowStatusCodes.CANCELED, snapResp.Entity.Status)
+}
+
+func TestServerTemplatesCRUDAndFilter(t *testing.T) {
+	app, err := NewApplication()
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	h := app.server.Handler()
+
+	// 1. List all 8 seeded templates across Event, Alert, Insight, Action
+	rec := doRequest(t, h, http.MethodGet, "/api/v1/templates", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var listResp yaafrest.EntitiesResponse[*model.WorkflowTemplate]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
+	assert.Equal(t, 8, listResp.Total)
+	seenCats := map[string]int{}
+	for _, tpl := range listResp.List {
+		seenCats[tpl.Category]++
+		assert.NotEmpty(t, tpl.Name)
+		assert.NotEmpty(t, tpl.Description)
+		assert.NotEmpty(t, tpl.Vendor)
+		assert.NotEmpty(t, tpl.Config)
+	}
+	assert.Equal(t, map[string]int{"Event": 2, "Alert": 2, "Insight": 2, "Action": 2}, seenCats)
+
+	// 2. Filter by category and vendor
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?category=Insight", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
+	assert.Equal(t, 2, listResp.Total)
+	for _, tpl := range listResp.List {
+		assert.Equal(t, model.TemplateCategories.INSIGHT, tpl.Category)
+	}
+
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?vendor=Stripe", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
+	assert.Equal(t, 1, listResp.Total)
+	assert.Equal(t, "tpl-stripe-payment-event", listResp.List[0].Id)
+
+	// 3. Reject invalid category on POST
+	invalidPayload := `{
+		"id": "tpl-bad-cat",
+		"name": "Bad Category",
+		"category": "Bogus",
+		"startStepId": "start",
+		"steps": [
+			{"id": "start", "type": 4, "trigger": 1},
+			{"id": "end", "type": 5}
+		],
+		"transitions": [{"from": "start", "to": "end"}]
+	}`
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/templates", invalidPayload)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 4. Create, get, update, and delete template
+	createPayload := `{
+		"id": "tpl-custom-action",
+		"name": "Custom Webhook Action",
+		"description": "Triggers a custom HTTP webhook action",
+		"category": "Action",
+		"vendor": "CustomAPI",
+		"config": [{"key": "endpointUrl", "value": "https://example.com/hook"}],
+		"startStepId": "start",
+		"steps": [
+			{"id": "start", "type": 4, "trigger": 1},
+			{"id": "call", "type": 1, "task": "http.request", "httpConfig": {"verb": "POST", "endpoint": "{{config.endpointUrl}}"}},
+			{"id": "end", "type": 5}
+		],
+		"transitions": [
+			{"from": "start", "to": "call"},
+			{"from": "call", "to": "end"}
+		]
+	}`
+	rec = doRequest(t, h, http.MethodPost, "/api/v1/templates", createPayload)
+	require.Equal(t, http.StatusCreated, rec.Code)
+	var tplResp yaafrest.EntityResponse[*model.WorkflowTemplate]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tplResp))
+	require.NotNil(t, tplResp.Entity)
+	assert.Equal(t, "Action", tplResp.Entity.Category)
+	assert.Equal(t, "CustomAPI", tplResp.Entity.Vendor)
+
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/tpl-custom-action", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	updatePayload := `{
+		"name": "Updated Custom Action",
+		"description": "Updated description",
+		"category": "Event",
+		"vendor": "CustomAPI v2",
+		"config": [{"key": "endpointUrl", "value": "https://example.com/v2/hook"}],
+		"startStepId": "start",
+		"steps": [
+			{"id": "start", "type": 4, "trigger": 1},
+			{"id": "call", "type": 1, "task": "http.request", "httpConfig": {"verb": "POST", "endpoint": "{{config.endpointUrl}}"}},
+			{"id": "end", "type": 5}
+		],
+		"transitions": [
+			{"from": "start", "to": "call"},
+			{"from": "call", "to": "end"}
+		]
+	}`
+	rec = doRequest(t, h, http.MethodPut, "/api/v1/templates/tpl-custom-action", updatePayload)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tplResp))
+	assert.Equal(t, "Event", tplResp.Entity.Category)
+	assert.Equal(t, "CustomAPI v2", tplResp.Entity.Vendor)
+
+	rec = doRequest(t, h, http.MethodDelete, "/api/v1/templates/tpl-custom-action", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/tpl-custom-action", "")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestServerConfigAndIdempotentSeeding(t *testing.T) {
+	t.Setenv("PORT", "9095")
+	t.Setenv("UI_DIR", "/app/ui")
+	t.Setenv("DATABASE_URI", "postgresql://wfuser:s3cr3t@10.0.0.5:5432/workflow?sslmode=disable")
+	t.Setenv("WF_SHARD_KEY", "tenant-a")
+	t.Setenv("SEED_DATA", "false")
+	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("LOG_JSON_FORMAT", "true")
+
+	cfg := LoadServerConfigFromEnv()
+	assert.Equal(t, 9095, cfg.Port)
+	assert.Equal(t, "/app/ui", cfg.UIDir)
+	assert.Equal(t, "postgresql://wfuser:s3cr3t@10.0.0.5:5432/workflow?sslmode=disable", cfg.DatabaseURI)
+	assert.Equal(t, "tenant-a", cfg.ShardKey)
+	assert.False(t, cfg.SeedData)
+	assert.Equal(t, "DEBUG", cfg.LogLevel)
+	assert.True(t, cfg.LogJSONFormat)
+
+	assert.Equal(t,
+		"postgresql://wfuser:xxxxx@10.0.0.5:5432/workflow?sslmode=disable",
+		redactURI("postgresql://wfuser:s3cr3t@10.0.0.5:5432/workflow?sslmode=disable"),
+	)
+
+	// SEED_DATA=false starts empty
+	app, err := NewApplicationWithConfig(ServerConfig{SeedData: false})
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	defs, totalDefs, err := app.service.ListDefinitions(context.Background(), "", 1, 50)
+	require.NoError(t, err)
+	assert.Equal(t, 0, totalDefs)
+	assert.Empty(t, defs)
+
+	tmpls, totalTmpls, err := app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
+	require.NoError(t, err)
+	assert.Equal(t, 0, totalTmpls)
+	assert.Empty(t, tmpls)
+
+	// Running seed functions twice against the same store is idempotent
+	require.NoError(t, seedSampleWorkflows(context.Background(), app.service))
+	require.NoError(t, seedSampleWorkflows(context.Background(), app.service))
+	require.NoError(t, seedSampleTemplates(context.Background(), app.service))
+	require.NoError(t, seedSampleTemplates(context.Background(), app.service))
+
+	_, totalDefs, err = app.service.ListDefinitions(context.Background(), "", 1, 50)
+	require.NoError(t, err)
+	assert.Equal(t, 2, totalDefs)
+
+	_, totalTmpls, err = app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
+	require.NoError(t, err)
+	assert.Equal(t, 8, totalTmpls)
+
+	// Invalid database URI scheme fails fast with a descriptive error
+	_, err = NewApplicationWithConfig(ServerConfig{DatabaseURI: "mysql://user:pass@localhost:3306/wf"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported DATABASE_URI scheme")
 }

@@ -15,7 +15,7 @@
       type="text"
       pInputText
       pSize="small"
-      placeholder="Search templates, third-party apps, or variables..."
+      placeholder="Search templates, vendors, or config variables..."
       class="gallery-search"
       [ngModel]="searchQuery()"
       (ngModelChange)="searchQuery.set($event)"
@@ -23,14 +23,14 @@
 
     <div class="gallery-controls">
       <p-select
-        [options]="categoryOptions()"
+        [options]="categoryOptions"
         optionLabel="label"
         optionValue="value"
         size="small"
         appendTo="body"
         [ngModel]="selectedCategory()"
         (ngModelChange)="selectedCategory.set($event)"
-        [style]="{ minWidth: '190px' }"
+        [style]="{ minWidth: '170px' }"
       />
 
       <p-selectbutton
@@ -42,96 +42,112 @@
         [ngModel]="layout()"
         (ngModelChange)="layout.set($event)"
       />
+
+      <p-button
+        icon="pi pi-refresh"
+        severity="secondary"
+        [outlined]="true"
+        size="small"
+        [loading]="loading()"
+        (onClick)="refresh()"
+      />
     </div>
   </div>
 
+  @if (errorMsg()) {
+    <div class="gallery-error">{{ errorMsg() }}</div>
+  }
+
   <div class="gallery-scroll">
-    <p-dataview
-      [value]="filteredTemplates()"
-      [layout]="layout()"
-      emptyMessage="No integration templates match your search."
-    >
-      <ng-template #grid let-items>
-        <div class="tpl-grid">
-          @for (tpl of items; track tpl.id) {
-            <article class="tpl-card">
-              <div class="tpl-card-head">
-                <p-tag [value]="tpl.category" severity="info" />
-                <span class="tpl-meta">
-                  {{ triggerLabel(tpl) }} &bull; {{ tpl.definition.steps.length }} steps
-                </span>
-              </div>
-
-              <h3 class="tpl-title">{{ tpl.name }}</h3>
-              <p class="tpl-summary">{{ tpl.summary }}</p>
-
-              <div class="tpl-section">
-                <div class="tpl-section-label">Integrations</div>
-                <div class="tpl-badges">
-                  @for (app of tpl.integrations; track app) {
-                    <span class="tpl-app-chip">{{ app }}</span>
-                  }
+    @if (loading() && templates().length === 0) {
+      <div class="gallery-loading">Loading workflow templates from database...</div>
+    } @else {
+      <p-dataview
+        [value]="filteredTemplates()"
+        [layout]="layout()"
+        emptyMessage="No workflow templates match your filter."
+      >
+        <ng-template #grid let-items>
+          <div class="tpl-grid">
+            @for (tpl of items; track tpl.id) {
+              <article class="tpl-card">
+                <div class="tpl-card-head">
+                  <div class="tpl-head-tags">
+                    <p-tag [value]="tpl.category" [severity]="categorySeverity(tpl.category)" />
+                    @if (tpl.vendor) {
+                      <span class="tpl-vendor-chip">{{ tpl.vendor }}</span>
+                    }
+                  </div>
+                  <span class="tpl-meta">
+                    {{ triggerLabel(tpl) }} &bull; {{ (tpl.steps ?? []).length }} steps
+                  </span>
                 </div>
-              </div>
 
-              <div class="tpl-section">
-                <div class="tpl-section-label">Variables (config.XXX)</div>
-                <div class="tpl-vars">
-                  @for (v of tpl.definition.config ?? []; track v.key) {
-                    <code class="tpl-var-chip">config.{{ v.key }}</code>
-                  }
+                <h3 class="tpl-title">{{ tpl.name }}</h3>
+                <p class="tpl-summary">{{ tpl.description || 'No description provided.' }}</p>
+
+                <div class="tpl-section">
+                  <div class="tpl-section-label">Variables (config.XXX)</div>
+                  <div class="tpl-vars">
+                    @for (v of tpl.config ?? []; track v.key) {
+                      <code class="tpl-var-chip">config.{{ v.key }}</code>
+                    }
+                    @if ((tpl.config ?? []).length === 0) {
+                      <span class="tpl-empty-vars">None</span>
+                    }
+                  </div>
                 </div>
-              </div>
 
-              <div class="tpl-card-foot">
-                <p-button
-                  label="Use Template"
-                  icon="pi pi-check"
-                  size="small"
-                  (onClick)="onUseTemplate(tpl)"
-                />
-              </div>
-            </article>
-          }
-        </div>
-      </ng-template>
-
-      <ng-template #list let-items>
-        <div class="tpl-list">
-          @for (tpl of items; track tpl.id) {
-            <article class="tpl-list-row">
-              <div class="tpl-list-main">
-                <div class="tpl-list-title-row">
-                  <h3 class="tpl-title">{{ tpl.name }}</h3>
-                  <p-tag [value]="tpl.category" severity="info" />
+                <div class="tpl-card-foot">
+                  <p-button
+                    label="Use Template"
+                    icon="pi pi-check"
+                    size="small"
+                    (onClick)="onUseTemplate(tpl)"
+                  />
                 </div>
-                <p class="tpl-summary">{{ tpl.summary }}</p>
-                <div class="tpl-list-chips">
-                  @for (app of tpl.integrations; track app) {
-                    <span class="tpl-app-chip">{{ app }}</span>
-                  }
-                  @for (v of tpl.definition.config ?? []; track v.key) {
-                    <code class="tpl-var-chip">config.{{ v.key }}</code>
-                  }
-                </div>
-              </div>
+              </article>
+            }
+          </div>
+        </ng-template>
 
-              <div class="tpl-list-side">
-                <span class="tpl-meta">
-                  {{ triggerLabel(tpl) }} &bull; {{ tpl.definition.steps.length }} steps
-                </span>
-                <p-button
-                  label="Use Template"
-                  icon="pi pi-check"
-                  size="small"
-                  (onClick)="onUseTemplate(tpl)"
-                />
-              </div>
-            </article>
-          }
-        </div>
-      </ng-template>
-    </p-dataview>
+        <ng-template #list let-items>
+          <div class="tpl-list">
+            @for (tpl of items; track tpl.id) {
+              <article class="tpl-list-row">
+                <div class="tpl-list-main">
+                  <div class="tpl-list-title-row">
+                    <h3 class="tpl-title">{{ tpl.name }}</h3>
+                    <p-tag [value]="tpl.category" [severity]="categorySeverity(tpl.category)" />
+                    @if (tpl.vendor) {
+                      <span class="tpl-vendor-chip">{{ tpl.vendor }}</span>
+                    }
+                  </div>
+                  <p class="tpl-summary">{{ tpl.description || 'No description provided.' }}</p>
+                  <div class="tpl-list-chips">
+                    @for (v of tpl.config ?? []; track v.key) {
+                      <code class="tpl-var-chip">config.{{ v.key }}</code>
+                    }
+                  </div>
+                </div>
+
+                <div class="tpl-list-side">
+                  <span class="tpl-meta">
+                    {{ triggerLabel(tpl) }} &bull; {{ (tpl.steps ?? []).length }} steps
+                  </span>
+                  <p-button
+                    label="Use Template"
+                    icon="pi pi-check"
+                    size="small"
+                    (onClick)="onUseTemplate(tpl)"
+                  />
+                </div>
+              </article>
+            }
+          </div>
+        </ng-template>
+      </p-dataview>
+    }
   </div>
 
   <ng-template #footer>

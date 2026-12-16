@@ -38,8 +38,10 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 	if err != nil {
 		return err
 	}
-	if _, err := svc.CreateDefinition(ctx, greetDef); err != nil {
-		return err
+	if _, err := svc.GetDefinition(ctx, greetDef.Id); err != nil {
+		if _, err := svc.CreateDefinition(ctx, greetDef); err != nil {
+			return err
+		}
 	}
 
 	// 2. Conditional + Fork/Join + JSON Map + Template Render pipeline
@@ -105,8 +107,10 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 	if err != nil {
 		return err
 	}
-	if _, err := svc.CreateDefinition(ctx, orderDef); err != nil {
-		return err
+	if _, err := svc.GetDefinition(ctx, orderDef.Id); err != nil {
+		if _, err := svc.CreateDefinition(ctx, orderDef); err != nil {
+			return err
+		}
 	}
 
 	return nil

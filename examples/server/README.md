@@ -39,12 +39,35 @@ All entity/list/action responses follow `github.com/go-yaaf/yaaf-common/rest` en
 | `POST` | `/api/v1/workflows/validate` | Validate a draft workflow definition (structure, DAG cycles, task registry) without saving |
 | `POST` | `/api/v1/workflows/{id}/run` | Run workflow synchronously; request body is input JSON; returns `WorkflowInstance` |
 | `POST` | `/api/v1/workflows/{id}/start` | Start workflow asynchronously; returns `202 Accepted` with `instanceId` in `data` |
+| `POST` | `/api/v1/workflows/{id}/debug` | Start interactive debug session for workflow `{id}`; returns `DebugSnapshot` |
+
+### Workflow Templates (`/api/v1/templates`)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/templates?category=&vendor=&search=&page=1&size=100` | List workflow templates (`category`: `Event`, `Alert`, `Insight`, `Action`) |
+| `GET` | `/api/v1/templates/{id}` | Get workflow template by ID |
+| `POST` | `/api/v1/templates` | Create a new workflow template |
+| `PUT` | `/api/v1/templates/{id}` | Update an existing workflow template |
+| `DELETE` | `/api/v1/templates/{id}` | Delete a workflow template |
+
+### Interactive Workflow Debugger (`/api/v1/debug`)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/api/v1/debug` | Start a debug session for a draft `definition` or saved `workflowId` |
+| `GET` | `/api/v1/debug` | List active and recent debug session snapshots |
+| `GET` | `/api/v1/debug/{id}` | Get current debug snapshot (including `pausedStep` and `instance` trace) |
+| `POST` | `/api/v1/debug/{id}/step` | Step over paused step (supports optional `input`, `context`, and `mockOutput`/`hasMock`) |
+| `POST` | `/api/v1/debug/{id}/continue` | Resume execution until next breakpoint or completion |
+| `PUT` | `/api/v1/debug/{id}/breakpoints` | Replace active breakpoints (`{"breakpoints": ["stepId"]}`) |
+| `DELETE` | `/api/v1/debug/{id}` | Abort and remove debug session |
 
 ### Workflow Instances & Monitoring (`/api/v1/instances`)
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/v1/instances?workflowId=&status=&page=1&size=100` | List/filter workflow instances (`status`: `1`=PENDING, `2`=RUNNING, `3`=COMPLETED, `4`=FAILED, `5`=CANCELED) |
+| `GET` | `/api/v1/instances?workflowId=&status=&page=1&size=100` | List/filter workflow instances (`status`: `1`=PENDING, `2`=RUNNING, `3`=COMPLETED, `4`=FAILED, `5`=CANCELED, `6`=PAUSED) |
 | `GET` | `/api/v1/instances/{id}` | Get full instance details including `steps` (`[]StepInstance`), `context`, `input`, `output`, and `error` |
 | `POST` | `/api/v1/instances/{id}/cancel` | Cancel an actively running workflow instance |
 | `DELETE` | `/api/v1/instances/{id}` | Delete an instance record |
@@ -68,3 +91,66 @@ curl -s -X POST http://localhost:8080/api/v1/workflows/sample-order/run \
 # List completed workflow instances
 curl -s "http://localhost:8080/api/v1/instances?workflowId=sample-order&status=3" | jq
 ```
+
+---
+
+## Configuration & Database Injection
+
+All settings can be injected via environment variables (or CLI flags `-port`, `-ui-dir`, `-db-uri`, `-seed`):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP listener port (injected automatically by Google Cloud Run) |
+| `UI_DIR` | `examples/ui/dist/yaaf-wf-ui/browser` | Path to built Angular UI assets served at `/` (`/app/ui` inside Docker) |
+| `DATABASE_URI` | `""` (in-memory) | Workflow DB URI (`postgresql://user:pass@host:5432/db?sslmode=require`, or empty/`memory` for in-memory) |
+| `RDS_INSTANCE_NAME` | `""` | Optional Google Cloud SQL connection name (`project:region:instance`) for Cloud SQL Go Connector |
+| `MAX_DB_CONNECTIONS` | `10` | Maximum PostgreSQL connection pool size |
+| `DATACACHE_URI` | `""` (in-memory) | Optional Redis URI (`redis://...` or `rediss://...`) for `cache.op` tasks |
+| `MESSAGING_URI` | `""` (in-memory) | Optional Redis URI (`redis://...` or `rediss://...`) for `mq.publish` and DB change events |
+| `WF_SHARD_KEY` | `""` | Optional tenant/shard key passed to `yaafdb.WithShardKey` |
+| `SEED_DATA` | `true` | Idempotently seed starter workflows and templates on startup (`false` disables seeding) |
+| `LOG_LEVEL` | `INFO` | Logger threshold (`DEBUG`, `INFO`, `WARN`, `ERROR`) |
+| `LOG_JSON_FORMAT` | `true` | Emit Cloud Run / Cloud Logging structured JSON logs (`severity`, `message`) |
+
+---
+
+## Docker Build & Docker Hub (`examples/server/build`)
+
+The multi-stage [build/Dockerfile](build/Dockerfile) compiles the Angular 21 + PrimeNG 21 frontend, compiles a static `linux/amd64` Go server binary, and packages both into a minimal non-root Alpine container running `/app/yaaf-wf-server` with UI assets at `/app/ui`.
+
+Run commands from the **repository root**:
+
+```bash
+# Build a linux/amd64 image compatible with Cloud Run (e.g. from Apple Silicon Mac)
+DOCKER_USER=yourdockerhubuser TAG=v1.0.0 ./examples/server/build/build.sh
+
+# Run locally with an external PostgreSQL database
+docker run --rm -p 8080:8080 \
+  -e DATABASE_URI="postgresql://workflow:secret@host.docker.internal:5432/yaaf_wf?sslmode=disable" \
+  yourdockerhubuser/yaaf-wf-server:v1.0.0
+
+# Build and push directly to Docker Hub
+docker login
+PUSH=true DOCKER_USER=yourdockerhubuser TAG=v1.0.0 ./examples/server/build/build.sh
+```
+
+---
+
+## Deploying to Google Cloud Run
+
+Google Cloud Run deploys `linux/amd64` containers listening on `PORT` (`8080`). Because Cloud Run pulls images from Artifact Registry (or an Artifact Registry Remote Repository mirroring Docker Hub), configure a remote/mirrored Artifact Registry image or mirror your Docker Hub tag before deploying:
+
+```bash
+# 1. Store DATABASE_URI securely in Secret Manager
+printf 'postgresql://workflow:PASSWORD@/yaaf_wf?host=/cloudsql/PROJECT:REGION:INSTANCE&sslmode=disable' | \
+  gcloud secrets create yaaf-wf-db-uri --data-file=-
+
+# 2. Deploy with Artifact Registry remote repository / mirrored Docker Hub image
+PROJECT_ID=my-gcp-project \
+REGION=us-central1 \
+IMAGE=us-central1-docker.pkg.dev/my-gcp-project/dockerhub-remote/yourdockerhubuser/yaaf-wf-server:v1.0.0 \
+DB_SECRET_NAME=yaaf-wf-db-uri \
+RDS_INSTANCE_NAME=my-gcp-project:us-central1:my-pg-instance \
+  ./examples/server/build/deploy-cloudrun.sh
+```
+

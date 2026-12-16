@@ -2,9 +2,12 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
+  inject,
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
@@ -15,8 +18,13 @@ import { SelectModule } from 'primeng/select';
 import { SelectButtonModule } from 'primeng/selectbutton';
 import { TagModule } from 'primeng/tag';
 
-import { WORKFLOW_TEMPLATES, WorkflowTemplate } from '../../data/workflow-templates';
-import { STEP_TYPE, TRIGGER_TYPE } from '../../models/workflow.models';
+import {
+  STEP_TYPE,
+  TEMPLATE_CATEGORIES,
+  TRIGGER_TYPE,
+  WorkflowTemplate,
+} from '../../models/workflow.models';
+import { WorkflowApiService } from '../../services/workflow-api.service';
 
 @Component({
   selector: 'app-template-gallery-dialog',
@@ -35,12 +43,16 @@ import { STEP_TYPE, TRIGGER_TYPE } from '../../models/workflow.models';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TemplateGalleryDialogComponent {
+  private readonly api = inject(WorkflowApiService);
+
   readonly visible = input<boolean>(false);
 
   readonly visibleChange = output<boolean>();
   readonly selectTemplate = output<WorkflowTemplate>();
 
-  protected readonly templates = WORKFLOW_TEMPLATES;
+  protected readonly templates = signal<WorkflowTemplate[]>([]);
+  protected readonly loading = signal<boolean>(false);
+  protected readonly errorMsg = signal<string>('');
   protected readonly searchQuery = signal<string>('');
   protected readonly selectedCategory = signal<string>('ALL');
   protected readonly layout = signal<'grid' | 'list'>('grid');
@@ -50,19 +62,40 @@ export class TemplateGalleryDialogComponent {
     { label: 'List', value: 'list' as const },
   ];
 
-  protected readonly categoryOptions = computed(() => {
-    const categories = Array.from(new Set(this.templates.map((t) => t.category)));
-    return [
-      { label: 'All Categories', value: 'ALL' },
-      ...categories.map((c) => ({ label: c, value: c })),
-    ];
-  });
+  protected readonly categoryOptions = [
+    { label: 'All Categories', value: 'ALL' },
+    ...TEMPLATE_CATEGORIES.map((c) => ({ label: c, value: c })),
+  ];
+
+  constructor() {
+    effect(() => {
+      const isOpen = this.visible();
+      if (isOpen) {
+        untracked(() => this.refresh());
+      }
+    });
+  }
+
+  protected refresh(): void {
+    this.loading.set(true);
+    this.errorMsg.set('');
+    this.api.listTemplates().subscribe({
+      next: (list) => {
+        this.templates.set(list ?? []);
+        this.loading.set(false);
+      },
+      error: (err) => {
+        this.loading.set(false);
+        this.errorMsg.set(err?.error?.error ?? err.message ?? 'Failed to load workflow templates');
+      },
+    });
+  }
 
   protected readonly filteredTemplates = computed<WorkflowTemplate[]>(() => {
     const cat = this.selectedCategory();
     const q = this.searchQuery().trim().toLowerCase();
 
-    return this.templates.filter((tpl) => {
+    return this.templates().filter((tpl) => {
       if (cat !== 'ALL' && tpl.category !== cat) {
         return false;
       }
@@ -72,9 +105,9 @@ export class TemplateGalleryDialogComponent {
       const haystack = [
         tpl.name,
         tpl.category,
-        tpl.summary,
-        ...tpl.integrations,
-        ...(tpl.definition.config ?? []).map((c) => c.key),
+        tpl.description ?? '',
+        tpl.vendor ?? '',
+        ...(tpl.config ?? []).map((c) => c.key),
       ]
         .join(' ')
         .toLowerCase();
@@ -82,13 +115,30 @@ export class TemplateGalleryDialogComponent {
     });
   });
 
+  protected categorySeverity(
+    category?: string,
+  ): 'success' | 'info' | 'warn' | 'danger' | 'secondary' {
+    switch (category) {
+      case 'Event':
+        return 'info';
+      case 'Alert':
+        return 'danger';
+      case 'Insight':
+        return 'warn';
+      case 'Action':
+        return 'success';
+      default:
+        return 'secondary';
+    }
+  }
+
   protected triggerLabel(tpl: WorkflowTemplate): string {
-    const init = tpl.definition.steps.find((s) => s.type === STEP_TYPE.INITIAL);
+    const init = (tpl.steps ?? []).find((s) => s.type === STEP_TYPE.INITIAL);
     switch (init?.trigger) {
       case TRIGGER_TYPE.ENTITY_CHANGE:
-        return 'On Change';
+        return 'Change';
       case TRIGGER_TYPE.TIME:
-        return 'Scheduled';
+        return 'Time';
       case TRIGGER_TYPE.MANUAL:
       default:
         return 'Manual';

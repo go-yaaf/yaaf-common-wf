@@ -261,3 +261,32 @@ func ValidateDefinitionTasks(d *model.WorkflowDefinition, reg *TaskRegistry) err
 	}
 	return nil
 }
+
+// ValidateTemplate checks the metadata and structural integrity of a WorkflowTemplate.
+func ValidateTemplate(t *model.WorkflowTemplate) error {
+	if t == nil {
+		return fmt.Errorf("%w: template is nil", ErrInvalidTemplate)
+	}
+	if strings.TrimSpace(t.Id) == "" {
+		return fmt.Errorf("%w: template id is required", ErrInvalidTemplate)
+	}
+	if strings.TrimSpace(t.Name) == "" {
+		return fmt.Errorf("%w: template name is required", ErrInvalidTemplate)
+	}
+	if _, ok := model.TemplateCategories.Normalize(t.Category); !ok {
+		return fmt.Errorf("%w: unsupported category %q (expected Event, Alert, Insight, or Action)", ErrInvalidTemplate, t.Category)
+	}
+	if err := ValidateDefinition(t.ToDefinition()); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidTemplate, err)
+	}
+	return nil
+}
+
+// ValidateTemplateTasks validates the template metadata, workflow structure, and verifies that
+// every referenced task name is registered in the provided TaskRegistry.
+func ValidateTemplateTasks(t *model.WorkflowTemplate, reg *TaskRegistry) error {
+	if err := ValidateTemplate(t); err != nil {
+		return err
+	}
+	return ValidateDefinitionTasks(t.ToDefinition(), reg)
+}

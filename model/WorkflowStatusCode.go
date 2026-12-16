@@ -25,6 +25,9 @@ type workflowStatusCode struct {
 	// Canceled [5]
 	CANCELED WorkflowStatusCode `value:"5"`
 
+	// Paused [6]
+	PAUSED WorkflowStatusCode `value:"6"`
+
 	IsValid func(int) bool
 	String  func(int) string
 }
@@ -36,12 +39,13 @@ var WorkflowStatusCodes = &workflowStatusCode{
 	COMPLETED: 3, // Completed [3]
 	FAILED:    4, // Failed [4]
 	CANCELED:  5, // Canceled [5]
+	PAUSED:    6, // Paused [6]
 	IsValid:   isValidWorkflowStatusCodes,
 	String:    stringWorkflowStatusCodes,
 }
 
 func isValidWorkflowStatusCodes(code int) bool {
-	return code >= 0 && code <= 5
+	return code >= 0 && code <= 6
 }
 
 var workflowStatusCodes = []string{
@@ -51,6 +55,7 @@ var workflowStatusCodes = []string{
 	"COMPLETED",
 	"FAILED",
 	"CANCELED",
+	"PAUSED",
 }
 
 func stringWorkflowStatusCodes(code int) string {

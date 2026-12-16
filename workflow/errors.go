@@ -17,4 +17,16 @@ var (
 	ErrInstanceNotRunning = errors.New("workflow instance is not running")
 	// ErrNoDefinitionStore is returned when a definition store operation is called without a configured store.
 	ErrNoDefinitionStore = errors.New("definition store is not configured")
+	// ErrInvalidTemplate is returned when a workflow template fails validation.
+	ErrInvalidTemplate = errors.New("invalid workflow template")
+	// ErrTemplateNotFound is returned when a workflow template ID does not exist in the store.
+	ErrTemplateNotFound = errors.New("workflow template not found")
+	// ErrNoTemplateStore is returned when a template store operation is called without a configured store.
+	ErrNoTemplateStore = errors.New("template store is not configured")
+	// ErrDebugSessionNotFound is returned when a debug session ID does not exist.
+	ErrDebugSessionNotFound = errors.New("debug session not found")
+	// ErrDebugSessionFinished is returned when attempting to step or continue a finished debug session.
+	ErrDebugSessionFinished = errors.New("debug session has already finished")
+	// ErrDebugSessionNotPaused is returned when a debug step/continue is requested while not paused.
+	ErrDebugSessionNotPaused = errors.New("debug session is not paused")
 )

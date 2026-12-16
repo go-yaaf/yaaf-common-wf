@@ -4,11 +4,15 @@ import { Observable, map } from 'rxjs';
 
 import {
   ActionResponse,
+  DebugSnapshot,
+  DebugStepRequest,
   EntitiesResponse,
   EntityResponse,
+  StartDebugRequest,
   TaskCatalog,
   WorkflowDefinition,
   WorkflowInstance,
+  WorkflowTemplate,
 } from '../models/workflow.models';
 
 @Injectable({ providedIn: 'root' })
@@ -30,7 +34,7 @@ export class WorkflowApiService {
     }
     return this.http
       .get<EntitiesResponse<WorkflowDefinition>>(`${this.baseUrl}/workflows`, { params })
-      .pipe(map((res) => res.entities ?? []));
+      .pipe(map((res) => res.list ?? res.entities ?? []));
   }
 
   getWorkflow(id: string): Observable<WorkflowDefinition> {
@@ -108,7 +112,7 @@ export class WorkflowApiService {
     }
     return this.http
       .get<EntitiesResponse<WorkflowInstance>>(`${this.baseUrl}/instances`, { params })
-      .pipe(map((res) => res.entities ?? []));
+      .pipe(map((res) => res.list ?? res.entities ?? []));
   }
 
   getInstance(id: string): Observable<WorkflowInstance> {
@@ -122,5 +126,156 @@ export class WorkflowApiService {
           return res.entity;
         }),
       );
+  }
+
+  startDebug(req: StartDebugRequest): Observable<DebugSnapshot> {
+    return this.http
+      .post<EntityResponse<DebugSnapshot>>(`${this.baseUrl}/debug`, req)
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Failed to start debug session');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  getDebugSession(id: string): Observable<DebugSnapshot> {
+    return this.http
+      .get<EntityResponse<DebugSnapshot>>(`${this.baseUrl}/debug/${encodeURIComponent(id)}`)
+      .pipe(
+        map((res) => {
+          if (!res.entity) {
+            throw new Error(res.error || 'Debug session not found');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  stepDebug(id: string, req: DebugStepRequest = {}): Observable<DebugSnapshot> {
+    return this.http
+      .post<EntityResponse<DebugSnapshot>>(
+        `${this.baseUrl}/debug/${encodeURIComponent(id)}/step`,
+        req,
+      )
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Debug step failed');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  continueDebug(id: string): Observable<DebugSnapshot> {
+    return this.http
+      .post<EntityResponse<DebugSnapshot>>(
+        `${this.baseUrl}/debug/${encodeURIComponent(id)}/continue`,
+        {},
+      )
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Debug continue failed');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  updateDebugBreakpoints(id: string, breakpoints: string[]): Observable<DebugSnapshot> {
+    return this.http
+      .put<EntityResponse<DebugSnapshot>>(
+        `${this.baseUrl}/debug/${encodeURIComponent(id)}/breakpoints`,
+        { breakpoints },
+      )
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Update breakpoints failed');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  stopDebug(id: string): Observable<DebugSnapshot> {
+    return this.http
+      .delete<EntityResponse<DebugSnapshot>>(`${this.baseUrl}/debug/${encodeURIComponent(id)}`)
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Stop debug failed');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  listTemplates(category = '', vendor = '', search = ''): Observable<WorkflowTemplate[]> {
+    let params = new HttpParams();
+    if (category) {
+      params = params.set('category', category);
+    }
+    if (vendor) {
+      params = params.set('vendor', vendor);
+    }
+    if (search) {
+      params = params.set('search', search);
+    }
+    return this.http
+      .get<EntitiesResponse<WorkflowTemplate>>(`${this.baseUrl}/templates`, { params })
+      .pipe(map((res) => res.list ?? res.entities ?? []));
+  }
+
+  getTemplate(id: string): Observable<WorkflowTemplate> {
+    return this.http
+      .get<EntityResponse<WorkflowTemplate>>(`${this.baseUrl}/templates/${encodeURIComponent(id)}`)
+      .pipe(
+        map((res) => {
+          if (!res.entity) {
+            throw new Error(res.error || 'Template not found');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  createTemplate(tmpl: WorkflowTemplate): Observable<WorkflowTemplate> {
+    return this.http
+      .post<EntityResponse<WorkflowTemplate>>(`${this.baseUrl}/templates`, tmpl)
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Failed to create template');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  updateTemplate(id: string, tmpl: WorkflowTemplate): Observable<WorkflowTemplate> {
+    return this.http
+      .put<EntityResponse<WorkflowTemplate>>(
+        `${this.baseUrl}/templates/${encodeURIComponent(id)}`,
+        tmpl,
+      )
+      .pipe(
+        map((res) => {
+          if (res.error || !res.entity) {
+            throw new Error(res.error || 'Failed to update template');
+          }
+          return res.entity;
+        }),
+      );
+  }
+
+  deleteTemplate(id: string): Observable<ActionResponse> {
+    return this.http.delete<ActionResponse>(
+      `${this.baseUrl}/templates/${encodeURIComponent(id)}`,
+    );
   }
 }

@@ -43,16 +43,10 @@ func (a *WorkflowInstance) Clone() *WorkflowInstance {
 	}
 	cp := *a
 	if a.Props != nil {
-		cp.Props = make(Json, len(a.Props))
-		for k, v := range a.Props {
-			cp.Props[k] = v
-		}
+		cp.Props = cloneJsonDeep(a.Props)
 	}
 	if a.Context != nil {
-		cp.Context = make(Json, len(a.Context))
-		for k, v := range a.Context {
-			cp.Context[k] = v
-		}
+		cp.Context = cloneJsonDeep(a.Context)
 	}
 	cp.Input = cloneRawJSON(a.Input)
 	cp.Output = cloneRawJSON(a.Output)
@@ -62,10 +56,59 @@ func (a *WorkflowInstance) Clone() *WorkflowInstance {
 			sc := s
 			sc.Input = cloneRawJSON(s.Input)
 			sc.Output = cloneRawJSON(s.Output)
+			if s.Variables != nil {
+				sc.Variables = cloneJsonDeep(s.Variables)
+			}
+			if s.ContextBefore != nil {
+				sc.ContextBefore = cloneJsonDeep(s.ContextBefore)
+			}
+			if s.Context != nil {
+				sc.Context = cloneJsonDeep(s.Context)
+			}
 			cp.Steps[i] = sc
 		}
 	}
 	return &cp
+}
+
+func cloneJsonDeep(src Json) Json {
+	if src == nil {
+		return nil
+	}
+	cp := make(Json, len(src))
+	for k, v := range src {
+		cp[k] = cloneValueDeep(v)
+	}
+	return cp
+}
+
+func cloneValueDeep(v any) any {
+	switch val := v.(type) {
+	case Json:
+		return cloneJsonDeep(val)
+	case map[string]any:
+		cp := make(map[string]any, len(val))
+		for k, item := range val {
+			cp[k] = cloneValueDeep(item)
+		}
+		return cp
+	case map[string]string:
+		cp := make(map[string]string, len(val))
+		for k, item := range val {
+			cp[k] = item
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(val))
+		for i, item := range val {
+			cp[i] = cloneValueDeep(item)
+		}
+		return cp
+	case []string:
+		return append([]string(nil), val...)
+	default:
+		return v
+	}
 }
 
 func cloneRawJSON(raw json.RawMessage) json.RawMessage {

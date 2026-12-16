@@ -1,0 +1,102 @@
+<p-dialog
+  [visible]="visible()"
+  (visibleChange)="onDialogVisibleChange($event)"
+  header="Open Workflow"
+  [modal]="true"
+  [draggable]="true"
+  [resizable]="false"
+  appendTo="body"
+  [style]="{ width: '780px', maxWidth: '95vw' }"
+  [contentStyle]="{ padding: '0 20px 16px' }"
+>
+  <div class="open-toolbar">
+    <input
+      type="text"
+      pInputText
+      pSize="small"
+      placeholder="Search workflows by name, ID, or description..."
+      class="open-search"
+      [ngModel]="searchQuery()"
+      (ngModelChange)="searchQuery.set($event)"
+    />
+
+    <p-button
+      label="Refresh"
+      icon="pi pi-refresh"
+      severity="secondary"
+      [outlined]="true"
+      size="small"
+      [loading]="loading()"
+      (onClick)="refresh()"
+    />
+  </div>
+
+  @if (errorMsg()) {
+    <div class="open-error">{{ errorMsg() }}</div>
+  }
+
+  <p-table
+    [value]="filteredWorkflows()"
+    [loading]="loading()"
+    [scrollable]="true"
+    scrollHeight="420px"
+    size="small"
+  >
+    <ng-template #header>
+      <tr>
+        <th>Workflow</th>
+        <th style="width: 100px">Trigger</th>
+        <th style="width: 175px">Updated</th>
+        <th style="width: 96px"></th>
+      </tr>
+    </ng-template>
+    <ng-template #body let-wf>
+      <tr class="wf-row" (click)="onOpen(wf)">
+        <td>
+          <div class="wf-name-row">
+            <span class="wf-name">{{ wf.name || wf.id }}</span>
+            @if (wf.id === activeWorkflowId()) {
+              <p-tag value="Current" severity="info" />
+            }
+          </div>
+          <div class="wf-sub">
+            <code class="wf-id">{{ wf.id }}</code>
+            @if (wf.description) {
+              <span class="wf-desc">· {{ wf.description }}</span>
+            }
+          </div>
+        </td>
+        <td>
+          <span class="trigger-chip">{{ triggerLabel(wf) }}</span>
+        </td>
+        <td class="wf-date">{{ formatTimestamp(wf.updatedOn) }}</td>
+        <td class="wf-act-cell">
+          <p-button
+            label="Open"
+            icon="pi pi-folder-open"
+            size="small"
+            [outlined]="wf.id === activeWorkflowId()"
+            (onClick)="onOpen(wf, $event)"
+          />
+        </td>
+      </tr>
+    </ng-template>
+    <ng-template #emptymessage>
+      <tr>
+        <td colspan="4" class="open-empty">
+          {{ loading() ? 'Loading workflows...' : 'No saved workflows match your search.' }}
+        </td>
+      </tr>
+    </ng-template>
+  </p-table>
+
+  <ng-template #footer>
+    <p-button
+      label="Close"
+      severity="secondary"
+      [outlined]="true"
+      size="small"
+      (onClick)="onClose()"
+    />
+  </ng-template>
+</p-dialog>

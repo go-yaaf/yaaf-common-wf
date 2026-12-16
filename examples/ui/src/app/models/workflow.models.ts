@@ -25,6 +25,7 @@ export const WORKFLOW_STATUS = {
   COMPLETED: 3,
   FAILED: 4,
   CANCELED: 5,
+  PAUSED: 6,
 } as const;
 
 export type WorkflowStatusCode = (typeof WORKFLOW_STATUS)[keyof typeof WORKFLOW_STATUS];
@@ -58,6 +59,58 @@ export interface SmtpTaskConfig {
   contentType?: string;
 }
 
+export type MessagingPattern = 'PUBLISH' | 'PUSH';
+
+export interface MessagingTaskConfig {
+  pattern?: MessagingPattern;
+  topic: string;
+  opCode?: number;
+  addressee?: string;
+  sessionId?: string;
+  headers?: Record<string, string>;
+  payload?: string;
+}
+
+export type DbDriver = 'yaaf' | 'postgres' | 'sqlite';
+export type DbOperation = 'QUERY' | 'EXEC';
+
+export interface DbTaskConfig {
+  driver?: DbDriver;
+  dsn?: string;
+  operation?: DbOperation;
+  query: string;
+  params?: string[];
+  singleRow?: boolean;
+  failOnEmpty?: boolean;
+  timeoutSec?: number;
+}
+
+export type CacheOperation = 'GET' | 'SET' | 'SETNX' | 'DELETE' | 'EXISTS' | 'HGET' | 'HSET' | 'HDEL';
+
+export interface CacheTaskConfig {
+  operation: CacheOperation;
+  key: string;
+  field?: string;
+  value?: string;
+  ttlSec?: number;
+  failOnMiss?: boolean;
+}
+
+export type AiProvider = 'openai' | 'gemini' | 'anthropic' | 'ollama';
+
+export interface AiTaskConfig {
+  provider?: AiProvider;
+  endpoint?: string;
+  apiKey?: string;
+  model: string;
+  systemPrompt?: string;
+  userPrompt: string;
+  temperature?: number;
+  maxTokens?: number;
+  jsonResponse?: boolean;
+  timeoutSec?: number;
+}
+
 export interface StringTuple {
   key: string;
   value: string;
@@ -82,6 +135,10 @@ export interface StepDefinition {
   retryDelayMs?: number;
   httpConfig?: HttpTaskConfig;
   smtpConfig?: SmtpTaskConfig;
+  messagingConfig?: MessagingTaskConfig;
+  dbConfig?: DbTaskConfig;
+  cacheConfig?: CacheTaskConfig;
+  aiConfig?: AiTaskConfig;
   config?: Record<string, unknown>;
   setContext?: Record<string, unknown>;
 }
@@ -111,17 +168,62 @@ export interface WorkflowDefinition {
 
 export interface StepInstance {
   stepId: string;
+  stepName?: string;
   stepType: StepTypeCode;
   branch?: string;
   task?: string;
   status: WorkflowStatusCode;
   input?: unknown;
   output?: unknown;
+  variables?: Record<string, unknown>;
+  contextBefore?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+  nextStepId?: string;
+  mocked?: boolean;
   error?: string;
   retryCount?: number;
   startedOn?: number;
   completedOn?: number;
   durationMs?: number;
+}
+
+export interface DebugPausedStep {
+  stepId: string;
+  stepName?: string;
+  stepType: StepTypeCode;
+  branch?: string;
+  task?: string;
+  input?: unknown;
+  workflowConfig?: Record<string, unknown>;
+  stepConfig?: Record<string, unknown>;
+  mergedConfig?: Record<string, unknown>;
+  resolvedPreview?: Record<string, unknown>;
+  context?: Record<string, unknown>;
+}
+
+export interface DebugSnapshot {
+  sessionId: string;
+  workflowId: string;
+  status: WorkflowStatusCode;
+  breakpoints?: string[];
+  pausedStep?: DebugPausedStep;
+  waitingCount?: number;
+  instance: WorkflowInstance;
+}
+
+export interface StartDebugRequest {
+  workflowId?: string;
+  definition?: WorkflowDefinition;
+  input?: unknown;
+  breakpoints?: string[];
+  runToBreakpoint?: boolean;
+}
+
+export interface DebugStepRequest {
+  input?: unknown;
+  context?: Record<string, unknown>;
+  mockOutput?: unknown;
+  hasMock?: boolean;
 }
 
 export interface WorkflowInstance {
@@ -138,11 +240,39 @@ export interface WorkflowInstance {
   completedOn?: number;
 }
 
+export type TemplateCategory = 'Event' | 'Alert' | 'Insight' | 'Action';
+
+export const TEMPLATE_CATEGORIES: readonly TemplateCategory[] = [
+  'Event',
+  'Alert',
+  'Insight',
+  'Action',
+];
+
+export interface WorkflowTemplate {
+  id: string;
+  createdOn?: number;
+  updatedOn?: number;
+  props?: Record<string, unknown>;
+  name: string;
+  version?: string;
+  description?: string;
+  category: TemplateCategory;
+  vendor?: string;
+  sampleInput?: string;
+  startStepId: string;
+  config?: StringTuple[];
+  context?: Record<string, unknown>;
+  steps: StepDefinition[];
+  transitions?: Transition[];
+}
+
 export interface TaskCatalog {
   tasks: string[];
   stepTypes: Record<string, number>;
   triggerTypes?: Record<string, number>;
   statusCodes: Record<string, number>;
+  templateCategories?: string[];
 }
 
 export interface EntityResponse<T> {
@@ -154,6 +284,7 @@ export interface EntityResponse<T> {
 export interface EntitiesResponse<T> {
   code?: number;
   error?: string;
+  list?: T[];
   entities?: T[];
   page?: number;
   size?: number;
@@ -217,6 +348,8 @@ export function statusLabel(code: WorkflowStatusCode): string {
       return 'FAILED';
     case WORKFLOW_STATUS.CANCELED:
       return 'CANCELED';
+    case WORKFLOW_STATUS.PAUSED:
+      return 'PAUSED';
     default:
       return 'UNKNOWN';
   }

@@ -1,0 +1,511 @@
+@if (step().task === 'mq.publish') {
+  <div class="task-config-card">
+    <div class="group-label">Messaging Configuration</div>
+
+    <div class="field">
+      <span class="field-label">Delivery Pattern</span>
+      <p-selectbutton
+        [options]="patternOptions"
+        optionLabel="label"
+        optionValue="value"
+        size="small"
+        [allowEmpty]="false"
+        [ngModel]="step().messagingConfig?.pattern ?? 'PUBLISH'"
+        (ngModelChange)="updateMessagingConfig({ pattern: $event })"
+      />
+    </div>
+
+    <div class="field">
+      <span class="field-label">Topic / Queue</span>
+      <input
+        type="text"
+        pInputText
+        pSize="small"
+        [fluid]="true"
+        [placeholder]="'orders.created or {{config.ordersTopic}}'"
+        [ngModel]="step().messagingConfig?.topic ?? ''"
+        (ngModelChange)="updateMessagingConfig({ topic: $event })"
+      />
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span class="field-label">Addressee</span>
+        <input
+          type="text"
+          pInputText
+          pSize="small"
+          [fluid]="true"
+          placeholder="Optional target service"
+          [ngModel]="step().messagingConfig?.addressee ?? ''"
+          (ngModelChange)="updateMessagingConfig({ addressee: $event })"
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">OpCode</span>
+        <p-inputnumber
+          [useGrouping]="false"
+          size="small"
+          [fluid]="true"
+          [ngModel]="step().messagingConfig?.opCode ?? 0"
+          (ngModelChange)="updateMessagingConfig({ opCode: $event ?? 0 })"
+        />
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">Session / Correlation ID</span>
+      <input
+        type="text"
+        pInputText
+        pSize="small"
+        [fluid]="true"
+        [placeholder]="'{{ctx.traceId}}'"
+        [ngModel]="step().messagingConfig?.sessionId ?? ''"
+        (ngModelChange)="updateMessagingConfig({ sessionId: $event })"
+      />
+    </div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <span class="field-label">Message Headers</span>
+        <p-button
+          label="Add"
+          icon="pi pi-plus"
+          [text]="true"
+          size="small"
+          (onClick)="addMessagingHeader()"
+        />
+      </div>
+      @if (messagingHeaders().length === 0) {
+        <div class="empty-hint">No headers configured.</div>
+      }
+      @for (row of messagingHeaders(); track $index) {
+        <div class="kv-row">
+          <input
+            type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
+            placeholder="Header"
+            [ngModel]="row.key"
+            (ngModelChange)="updateMessagingHeader($index, 'key', $event)"
+          />
+          <input
+            type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
+            [placeholder]="'Value / {{ctx.env}}'"
+            [ngModel]="row.value"
+            (ngModelChange)="updateMessagingHeader($index, 'value', $event)"
+          />
+          <p-button
+            icon="pi pi-times"
+            severity="danger"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            pTooltip="Remove header"
+            (onClick)="removeMessagingHeader($index)"
+          />
+        </div>
+      }
+    </div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <span class="field-label">Payload (optional; defaults to step input)</span>
+        <p-button
+          icon="pi pi-cog"
+          [text]="true"
+          [rounded]="true"
+          size="small"
+          severity="secondary"
+          pTooltip="Open JSON Editor"
+          tooltipPosition="left"
+          (onClick)="openMessagingPayloadEditor()"
+        />
+      </div>
+      <textarea
+        pTextarea
+        pSize="small"
+        [fluid]="true"
+        rows="4"
+        class="mono-area"
+        [placeholder]="'{&quot;orderId&quot;:&quot;{{step.orderId}}&quot;}'"
+        [ngModel]="step().messagingConfig?.payload ?? ''"
+        (ngModelChange)="updateMessagingConfig({ payload: $event })"
+      ></textarea>
+    </div>
+
+    <div class="placeholder-hint">
+      Uses <code>IMessageBus</code> (Publish/Push). Placeholders: <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>.
+    </div>
+  </div>
+} @else if (step().task === 'db.query') {
+  <div class="task-config-card">
+    <div class="group-label">Database Configuration</div>
+
+    <div class="field">
+      <span class="field-label">Operation</span>
+      <p-selectbutton
+        [options]="dbOperationOptions"
+        optionLabel="label"
+        optionValue="value"
+        size="small"
+        [allowEmpty]="false"
+        [ngModel]="step().dbConfig?.operation ?? 'QUERY'"
+        (ngModelChange)="updateDbConfig({ operation: $event })"
+      />
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span class="field-label">Driver</span>
+        <p-select
+          [options]="dbDriverOptions"
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          [fluid]="true"
+          appendTo="body"
+          [ngModel]="step().dbConfig?.driver ?? 'yaaf'"
+          (ngModelChange)="updateDbConfig({ driver: $event })"
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">Timeout (sec)</span>
+        <p-inputnumber
+          [min]="1"
+          [useGrouping]="false"
+          size="small"
+          [fluid]="true"
+          [ngModel]="step().dbConfig?.timeoutSec ?? 30"
+          (ngModelChange)="updateDbConfig({ timeoutSec: $event ?? 30 })"
+        />
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">Connection String / DSN (optional)</span>
+      <input
+        type="text"
+        pInputText
+        pSize="small"
+        [fluid]="true"
+        [placeholder]="'{{config.dbUrl}} or leave empty for in-memory SQLite'"
+        [ngModel]="step().dbConfig?.dsn ?? ''"
+        (ngModelChange)="updateDbConfig({ dsn: $event })"
+      />
+    </div>
+
+    <div class="field">
+      <span class="field-label">SQL Statement</span>
+      <textarea
+        pTextarea
+        pSize="small"
+        [fluid]="true"
+        rows="4"
+        class="mono-area"
+        placeholder="SELECT * FROM orders WHERE id = ?"
+        [ngModel]="step().dbConfig?.query ?? ''"
+        (ngModelChange)="updateDbConfig({ query: $event })"
+      ></textarea>
+    </div>
+
+    <div class="field">
+      <div class="field-label-row">
+        <span class="field-label">Bind Parameters ($1 / ?)</span>
+        <p-button
+          label="Add"
+          icon="pi pi-plus"
+          [text]="true"
+          size="small"
+          (onClick)="addDbParam()"
+        />
+      </div>
+      @if ((step().dbConfig?.params?.length ?? 0) === 0) {
+        <div class="empty-hint">No positional parameters configured.</div>
+      }
+      @for (p of step().dbConfig?.params ?? []; track $index) {
+        <div class="param-row">
+          <span class="param-idx">#{{ $index + 1 }}</span>
+          <input
+            type="text"
+            pInputText
+            pSize="small"
+            [fluid]="true"
+            [placeholder]="'{{step.orderId}}'"
+            [ngModel]="p"
+            (ngModelChange)="updateDbParam($index, $event)"
+          />
+          <p-button
+            icon="pi pi-times"
+            severity="danger"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            pTooltip="Remove parameter"
+            (onClick)="removeDbParam($index)"
+          />
+        </div>
+      }
+    </div>
+
+    @if ((step().dbConfig?.operation ?? 'QUERY') === 'QUERY') {
+      <div class="p-check-row field">
+        <p-checkbox
+          [binary]="true"
+          inputId="db-single-row"
+          size="small"
+          [ngModel]="!!step().dbConfig?.singleRow"
+          (ngModelChange)="updateDbConfig({ singleRow: $event })"
+        />
+        <label for="db-single-row">Single row mode (omit rows array)</label>
+      </div>
+      <div class="p-check-row field">
+        <p-checkbox
+          [binary]="true"
+          inputId="db-fail-empty"
+          size="small"
+          [ngModel]="!!step().dbConfig?.failOnEmpty"
+          (ngModelChange)="updateDbConfig({ failOnEmpty: $event })"
+        />
+        <label for="db-fail-empty">Fail step when 0 rows returned</label>
+      </div>
+    }
+  </div>
+} @else if (step().task === 'cache.op') {
+  <div class="task-config-card">
+    <div class="group-label">Cache Configuration</div>
+
+    <div class="field">
+      <span class="field-label">Operation</span>
+      <p-select
+        [options]="cacheOperationOptions"
+        optionLabel="label"
+        optionValue="value"
+        size="small"
+        [fluid]="true"
+        appendTo="body"
+        [ngModel]="step().cacheConfig?.operation ?? 'GET'"
+        (ngModelChange)="updateCacheConfig({ operation: $event })"
+      />
+    </div>
+
+    <div class="field">
+      <span class="field-label">Key</span>
+      <input
+        type="text"
+        pInputText
+        pSize="small"
+        [fluid]="true"
+        [placeholder]="'order:{{step.orderId}}'"
+        [ngModel]="step().cacheConfig?.key ?? ''"
+        (ngModelChange)="updateCacheConfig({ key: $event })"
+      />
+    </div>
+
+    @if (isCacheHashOp(step().cacheConfig?.operation)) {
+      <div class="field">
+        <span class="field-label">Hash Field</span>
+        <input
+          type="text"
+          pInputText
+          pSize="small"
+          [fluid]="true"
+          [placeholder]="'status or {{step.field}}'"
+          [ngModel]="step().cacheConfig?.field ?? ''"
+          (ngModelChange)="updateCacheConfig({ field: $event })"
+        />
+      </div>
+    }
+
+    @if (isCacheWriteOp(step().cacheConfig?.operation)) {
+      <div class="field">
+        <div class="field-label-row">
+          <span class="field-label">Value (defaults to step input)</span>
+          <p-button
+            icon="pi pi-cog"
+            [text]="true"
+            [rounded]="true"
+            size="small"
+            severity="secondary"
+            pTooltip="Open JSON Editor"
+            tooltipPosition="left"
+            (onClick)="openCacheValueEditor()"
+          />
+        </div>
+        <textarea
+          pTextarea
+          pSize="small"
+          [fluid]="true"
+          rows="3"
+          class="mono-area"
+          [placeholder]="'{&quot;status&quot;:&quot;processed&quot;}'"
+          [ngModel]="step().cacheConfig?.value ?? ''"
+          (ngModelChange)="updateCacheConfig({ value: $event })"
+        ></textarea>
+      </div>
+
+      @if (step().cacheConfig?.operation !== 'HSET') {
+        <div class="field">
+          <span class="field-label">TTL (seconds, 0 = none)</span>
+          <p-inputnumber
+            [min]="0"
+            [useGrouping]="false"
+            size="small"
+            [fluid]="true"
+            [ngModel]="step().cacheConfig?.ttlSec ?? 0"
+            (ngModelChange)="updateCacheConfig({ ttlSec: $event ?? 0 })"
+          />
+        </div>
+      }
+    }
+
+    @if (isCacheReadOp(step().cacheConfig?.operation)) {
+      <div class="p-check-row field">
+        <p-checkbox
+          [binary]="true"
+          inputId="cache-fail-miss"
+          size="small"
+          [ngModel]="!!step().cacheConfig?.failOnMiss"
+          (ngModelChange)="updateCacheConfig({ failOnMiss: $event })"
+        />
+        <label for="cache-fail-miss">Fail step on cache miss</label>
+      </div>
+    }
+
+    <div class="placeholder-hint">
+      Backed by <code>IDataCache</code> (Redis / in-memory).
+    </div>
+  </div>
+} @else if (step().task === 'ai.prompt') {
+  <div class="task-config-card">
+    <div class="group-label">AI / LLM Configuration</div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span class="field-label">Provider</span>
+        <p-select
+          [options]="aiProviderOptions"
+          optionLabel="label"
+          optionValue="value"
+          size="small"
+          [fluid]="true"
+          appendTo="body"
+          [ngModel]="step().aiConfig?.provider ?? 'openai'"
+          (ngModelChange)="updateAiConfig({ provider: $event })"
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">Model</span>
+        <input
+          type="text"
+          pInputText
+          pSize="small"
+          [fluid]="true"
+          [placeholder]="defaultModelHint(step().aiConfig?.provider)"
+          [ngModel]="step().aiConfig?.model ?? ''"
+          (ngModelChange)="updateAiConfig({ model: $event })"
+        />
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">API Key</span>
+      <p-password
+        [feedback]="false"
+        [toggleMask]="true"
+        size="small"
+        [fluid]="true"
+        [placeholder]="'{{config.aiApiKey}}'"
+        [ngModel]="step().aiConfig?.apiKey ?? ''"
+        (ngModelChange)="updateAiConfig({ apiKey: $event })"
+      />
+    </div>
+
+    <div class="field">
+      <span class="field-label">Custom Endpoint URL (optional)</span>
+      <input
+        type="text"
+        pInputText
+        pSize="small"
+        [fluid]="true"
+        placeholder="Defaults to provider official endpoint"
+        [ngModel]="step().aiConfig?.endpoint ?? ''"
+        (ngModelChange)="updateAiConfig({ endpoint: $event })"
+      />
+    </div>
+
+    <div class="field-grid">
+      <div class="field">
+        <span class="field-label">Temperature</span>
+        <p-inputnumber
+          [min]="0"
+          [max]="2"
+          [maxFractionDigits]="2"
+          [step]="0.1"
+          size="small"
+          [fluid]="true"
+          [ngModel]="step().aiConfig?.temperature ?? 0"
+          (ngModelChange)="updateAiConfig({ temperature: $event ?? 0 })"
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">Max Tokens</span>
+        <p-inputnumber
+          [min]="0"
+          [useGrouping]="false"
+          size="small"
+          [fluid]="true"
+          [ngModel]="step().aiConfig?.maxTokens ?? 0"
+          (ngModelChange)="updateAiConfig({ maxTokens: $event ?? 0 })"
+        />
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="field-label">System Prompt</span>
+      <textarea
+        pTextarea
+        pSize="small"
+        [fluid]="true"
+        rows="2"
+        placeholder="Optional system role instructions"
+        [ngModel]="step().aiConfig?.systemPrompt ?? ''"
+        (ngModelChange)="updateAiConfig({ systemPrompt: $event })"
+      ></textarea>
+    </div>
+
+    <div class="field">
+      <span class="field-label">User Prompt</span>
+      <textarea
+        pTextarea
+        pSize="small"
+        [fluid]="true"
+        rows="4"
+        class="mono-area"
+        [placeholder]="'Classify this order: {{step.description}}'"
+        [ngModel]="step().aiConfig?.userPrompt ?? ''"
+        (ngModelChange)="updateAiConfig({ userPrompt: $event })"
+      ></textarea>
+    </div>
+
+    <div class="p-check-row field">
+      <p-checkbox
+        [binary]="true"
+        inputId="ai-json-resp"
+        size="small"
+        [ngModel]="!!step().aiConfig?.jsonResponse"
+        (ngModelChange)="updateAiConfig({ jsonResponse: $event })"
+      />
+      <label for="ai-json-resp">Structured JSON response (parse output into data)</label>
+    </div>
+
+    <div class="placeholder-hint">
+      Placeholders: <code>{{ '{{step.key}}' }}</code>, <code>{{ '{{ctx.key}}' }}</code>, <code>{{ '{{config.key}}' }}</code>.
+    </div>
+  </div>
+}
