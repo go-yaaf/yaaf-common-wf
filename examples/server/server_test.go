@@ -347,12 +347,12 @@ func TestServerTemplatesCRUDAndFilter(t *testing.T) {
 
 	h := app.server.Handler()
 
-	// 1. List all 9 seeded templates across Action and Event
+	// 1. List all 12 seeded templates across Action and Event
 	rec := doRequest(t, h, http.MethodGet, "/api/v1/templates", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	var listResp yaafrest.EntitiesResponse[*model.WorkflowTemplate]
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
-	assert.Equal(t, 9, listResp.Total)
+	assert.Equal(t, 12, listResp.Total)
 	seenCats := map[string]int{}
 	for _, tpl := range listResp.List {
 		seenCats[tpl.Category]++
@@ -361,14 +361,16 @@ func TestServerTemplatesCRUDAndFilter(t *testing.T) {
 		assert.NotEmpty(t, tpl.Vendor)
 		assert.NotEmpty(t, tpl.Config)
 	}
-	assert.Equal(t, map[string]int{"Action": 5, "Event": 4}, seenCats)
+	assert.Equal(t, map[string]int{"Action": 5, "Event": 7}, seenCats)
 
-	// 1b. Fetch embedded PNG image for seeded template and 404 for unknown template ID
-	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/checkpoint-quantum/image", "")
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
-	assert.True(t, len(rec.Body.Bytes()) > 8)
-	assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, rec.Body.Bytes()[:4])
+	// 1b. Fetch embedded PNG images for seeded templates and 404 for unknown template ID
+	for _, tplID := range []string{"checkpoint-quantum", "microsoft-sentinel", "alienvault-usm", "singularity-ai-siem"} {
+		rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/"+tplID+"/image", "")
+		require.Equal(t, http.StatusOK, rec.Code, "template %s image status", tplID)
+		assert.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+		assert.True(t, len(rec.Body.Bytes()) > 8)
+		assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, rec.Body.Bytes()[:4])
+	}
 
 	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates/unknown-id/image", "")
 	assert.Equal(t, http.StatusNotFound, rec.Code)
@@ -377,7 +379,7 @@ func TestServerTemplatesCRUDAndFilter(t *testing.T) {
 	rec = doRequest(t, h, http.MethodGet, "/api/v1/templates?category=Event", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listResp))
-	assert.Equal(t, 4, listResp.Total)
+	assert.Equal(t, 7, listResp.Total)
 	for _, tpl := range listResp.List {
 		assert.Equal(t, model.TemplateCategories.EVENT, tpl.Category)
 	}
@@ -513,7 +515,7 @@ func TestServerConfigAndIdempotentSeeding(t *testing.T) {
 
 	_, totalTmpls, err = app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
 	require.NoError(t, err)
-	assert.Equal(t, 9, totalTmpls)
+	assert.Equal(t, 12, totalTmpls)
 
 	// Invalid database URI scheme fails fast with a descriptive error
 	_, err = NewApplicationWithConfig(ServerConfig{DatabaseURI: "mysql://user:pass@localhost:3306/wf"})
