@@ -1,0 +1,28 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Deploy Cloud Run (poc-workflow)" type="ShConfigurationType">
+    <option name="SCRIPT_TEXT" value="" />
+    <option name="INDEPENDENT_SCRIPT_PATH" value="false" />
+    <option name="SCRIPT_PATH" value="$PROJECT_DIR$/examples/server/build/deploy-cloudrun.sh" />
+    <option name="SCRIPT_OPTIONS" value="" />
+    <option name="INDEPENDENT_SCRIPT_WORKING_DIRECTORY" value="false" />
+    <option name="SCRIPT_WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="INDEPENDENT_INTERPRETER_PATH" value="true" />
+    <option name="INTERPRETER_PATH" value="/bin/bash" />
+    <option name="INTERPRETER_OPTIONS" value="" />
+    <option name="EXECUTE_IN_TERMINAL" value="true" />
+    <option name="EXECUTE_SCRIPT_FILE" value="true" />
+    <envs>
+      <env name="PROJECT_ID" value="" />
+      <env name="IMAGE" value="docker.io/shieldiot/poc-workflow:latest" />
+      <env name="SERVICE_NAME" value="poc-workflow" />
+      <env name="REGION" value="us-central1" />
+      <env name="SEED_DATA" value="true" />
+      <env name="DATABASE_URI" value="" />
+      <env name="DB_SECRET_NAME" value="" />
+      <env name="RDS_INSTANCE_NAME" value="" />
+      <env name="DATACACHE_URI" value="" />
+      <env name="MESSAGING_URI" value="" />
+    </envs>
+    <method v="2" />
+  </configuration>
+</component>

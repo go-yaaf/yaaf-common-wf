@@ -31,3 +31,33 @@ To run unit tests:
 ```bash
 go test -race -count=1 ./examples/synopsis
 ```
+
+## Docker
+
+The web UI is embedded in the binary, so the image is a single static server. Build from the repository root (the example imports `model/`, `workflow/` and `store/`):
+
+```bash
+docker build -f examples/synopsis/Dockerfile -t yaaf-wf-synopsis .
+docker run --rm -p 8090:8090 yaaf-wf-synopsis
+```
+
+Open http://localhost:8090. The listening port is taken from the `PORT` environment variable (default `8090`), so the image runs as-is on Google Cloud Run:
+
+```bash
+docker run --rm -e PORT=9090 -p 9090:9090 yaaf-wf-synopsis
+```
+
+### CI publishing
+
+`.github/workflows/deploy-wf-synopsis-dockerhub.yml` builds and pushes the image to Docker Hub on pushes to `main` and `v*` tags that touch the example or the engine packages, or manually via **Actions → Build and Publish Synopsis docker image to Docker Hub → Run workflow**.
+
+Tags published: `${VERSION_PREFIX}.${run_number}` (e.g. `1.0.42`), `latest` (on `main`), semver tags on `v*` tags, and `sha-<commit>`.
+
+Configure under **Settings → Secrets and variables → Actions** (repository level):
+
+| Name | Kind | Required | Description |
+| --- | --- | --- | --- |
+| `DOCKERHUB_USERNAME` | Secret | Yes | Docker Hub user or organization |
+| `DOCKERHUB_TOKEN` | Secret | Yes | Docker Hub access token with Read & Write scope |
+| `SYNOPSIS_DOCKER_IMAGE` | Variable | No | Target image, default `shieldiot/poc-synopsis` |
+| `VERSION_PREFIX` | Variable | No | Version prefix, default `1.0` |
