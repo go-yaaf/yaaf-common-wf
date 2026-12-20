@@ -338,7 +338,7 @@ export class App implements OnInit {
       error: () =>
         this.showToast(
           'err',
-          'Could not connect to workflow server at http://localhost:8080 — start it with: go run ./examples/server',
+          'Could not connect to workflow server via /api/v1 proxy — verify WORKFLOW_SERVICE_URL and that the workflow server is running',
         ),
     });
 

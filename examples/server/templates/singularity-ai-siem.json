@@ -1,0 +1,59 @@
+{
+  "id": "singularity-ai-siem",
+  "name": "Singularity AI SIEM (HEC)",
+  "version": "1.0",
+  "description": "Streams structured security alert events to SentinelOne Singularity AI SIEM / Data Lake via the HTTP Event Collector (/services/collector/event) authenticated with an Authorization Bearer Log Access API key.",
+  "category": "Event",
+  "vendor": "sentinelone",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "ingest_url", "value": "https://ingest.us1.sentinelone.net/services/collector/event" },
+    { "key": "api_key", "value": "" },
+    { "key": "source", "value": "Shield Edge" },
+    { "key": "sourcetype", "value": "json" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Send a security alert event to SentinelOne Singularity AI SIEM via HEC",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event",
+        "user": "$.user"
+      }
+    },
+    {
+      "id": "send-event",
+      "name": "Send HEC Event",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.ingest_url}}",
+        "headers": {
+          "Accept": "application/json",
+          "Authorization": "Bearer {{config.api_key}}",
+          "Content-Type": "application/json"
+        },
+        "body": "{\"host\":\"Shield Edge\",\"source\":\"{{config.source}}\",\"sourcetype\":\"{{config.sourcetype}}\",\"event\":{\"time\":\"{{ctx.event.startTime}}\",\"alertId\":\"{{ctx.event.alertId}}\",\"accountId\":\"{{ctx.event.accountId}}\",\"eventType\":\"{{ctx.event.type}}\",\"eventCategory\":\"{{ctx.event.category}}\",\"severity\":{{ctx.event.severity}},\"sourceIp\":\"{{ctx.event.sourceIp}}\",\"targetIp\":\"{{ctx.event.targetIp}}\",\"deviceId\":\"{{ctx.device.id}}\",\"externalId\":\"{{ctx.device.externalId}}\",\"status\":\"{{ctx.device.status}}\",\"country\":\"{{ctx.device.country}}\",\"operator\":\"{{ctx.device.operator}}\",\"apiClient\":\"{{ctx.user.apiClient}}\"}}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "send-event" },
+    { "from": "send-event", "to": "end" }
+  ]
+}

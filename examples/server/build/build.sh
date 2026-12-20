@@ -6,12 +6,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
 DOCKER_USER="${DOCKER_USER:-yourdockerhubuser}"
-IMAGE_NAME="${IMAGE_NAME:-yaaf-wf-server}"
+IMAGE_NAME="${IMAGE_NAME:-shieldiot/poc-workflow}"
 TAG="${TAG:-latest}"
 PLATFORM="${PLATFORM:-linux/amd64}"
 PUSH="${PUSH:-false}"
 
-FULL_IMAGE="${DOCKER_USER}/${IMAGE_NAME}:${TAG}"
+FULL_IMAGE="${IMAGE_NAME}:${TAG}"
 
 echo "Building ${FULL_IMAGE} for platform ${PLATFORM}..."
 

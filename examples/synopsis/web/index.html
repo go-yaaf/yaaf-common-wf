@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Attack Kill-Chain Synopsis | yaaf-common-wf</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L4 5v6c0 5.25 3.4 10.15 8 11.4 4.6-1.25 8-6.15 8-11.4V5l-8-3z"/>
+          <path d="M9 12l2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Cyber Attack Kill-Chain Synopsis</h1>
+        <p class="brand-sub">Event &amp; Behavioral Anomaly Correlation Powered by <code>yaaf-common-wf</code></p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="field-group">
+        <label for="scenario-select">Scenario</label>
+        <select id="scenario-select" aria-label="Select attack telemetry scenario"></select>
+      </div>
+
+      <button type="button" id="workflow-trace-btn" class="btn btn-secondary">
+        Workflow Trace
+      </button>
+
+      <button type="button" id="theme-toggle-btn" class="btn btn-ghost" aria-pressed="false">
+        Dark Mode
+      </button>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1" class="workspace">
+    <!-- Top KPI & Playback Control Strip -->
+    <section class="control-banner card" aria-label="Attack evolution timeline controls and risk metrics">
+      <div class="playback-bar">
+        <div class="playback-buttons" role="group" aria-label="Playback controls">
+          <button type="button" id="btn-reset" class="btn btn-ghost" title="Jump to baseline (Event 1)">Reset</button>
+          <button type="button" id="btn-prev" class="btn btn-ghost" title="Previous event">Step Back</button>
+          <button type="button" id="btn-play" class="btn btn-primary">Play Evolution</button>
+          <button type="button" id="btn-next" class="btn btn-ghost" title="Next event">Step Forward</button>
+          <button type="button" id="btn-full" class="btn btn-secondary" title="Show full kill chain">Full Attack</button>
+        </div>
+
+        <div class="timeline-scrubber">
+          <label for="seq-slider" class="scrub-label">
+            Timeline Progress: <strong id="seq-readout">Event 0 / 0</strong>
+            <span id="timestamp-readout" class="muted"></span>
+          </label>
+          <input id="seq-slider" type="range" min="1" max="1" value="1">
+        </div>
+
+        <div class="speed-control">
+          <label for="speed-select">Speed</label>
+          <select id="speed-select">
+            <option value="1100">1x</option>
+            <option value="550">2x</option>
+            <option value="250">4x</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">Target Device</span>
+          <strong id="kpi-target" class="kpi-val">-</strong>
+          <span id="kpi-target-sub" class="kpi-sub">-</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Risk Assessment</span>
+          <div class="kpi-inline">
+            <strong id="kpi-risk-score" class="kpi-val">0</strong>
+            <span id="kpi-risk-badge" class="badge badge-low">LOW</span>
+          </div>
+          <span id="kpi-confidence" class="kpi-sub">Confidence: -</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Kill-Chain Stages</span>
+          <strong id="kpi-stages" class="kpi-val">0 / 5</strong>
+          <span class="kpi-sub">Synthesized in parallel workflow</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Anomalies Flagged</span>
+          <strong id="kpi-anomalies" class="kpi-val">0</strong>
+          <span id="kpi-events-total" class="kpi-sub">of 0 events</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Exfiltrated Data</span>
+          <strong id="kpi-exfil" class="kpi-val">0 B</strong>
+          <span class="kpi-sub">Unauthorized external egress</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Kill Chain Stage Progression Ribbon -->
+    <section class="stages-section" aria-label="Kill chain progression stages">
+      <div class="section-head">
+        <h2>Evolving Kill Chain</h2>
+        <p id="causal-chain-pill" class="causal-pill" aria-live="polite"></p>
+      </div>
+      <div id="stages-ribbon" class="stages-ribbon"></div>
+    </section>
+
+    <!-- Main Visual Grid: Left = Topology + Baseline Shift + Events, Right = Stage & IOC Inspector -->
+    <div class="main-grid">
+      <div class="visual-column">
+        <!-- SVG Kill-Chain Topology Graph -->
+        <article class="card panel">
+          <div class="panel-header">
+            <div>
+              <h2>Attack Kill-Chain Flow Graph</h2>
+              <p class="panel-sub">Click any entity or numbered flow path to inspect stage evidence and behavioral shift</p>
+            </div>
+            <div class="legend" aria-label="Topology legend">
+              <span class="legend-item"><span class="dot dot-normal"></span>Normal</span>
+              <span class="legend-item"><span class="dot dot-medium"></span>Port Scan</span>
+              <span class="legend-item"><span class="dot dot-high"></span>Rogue DNS / Malware</span>
+              <span class="legend-item"><span class="dot dot-critical"></span>Behavior Shift / Exfil</span>
+            </div>
+          </div>
+          <div class="svg-wrap">
+            <svg id="topology-svg" viewBox="0 0 1000 410" role="img" aria-labelledby="topology-title topology-desc">
+              <title id="topology-title">Interactive Cyber Attack Kill-Chain Topology</title>
+              <desc id="topology-desc">Visualizes how external port scanning discovers an open port, forces a rogue DNS lookup and malicious code download, triggers a behavioral baseline shift, and ends in data exfiltration.</desc>
+            </svg>
+          </div>
+        </article>
+
+        <!-- Executive Narrative + Behavioral Anomaly Chart -->
+        <div class="split-row">
+          <article class="card panel">
+            <div class="panel-header">
+              <div>
+                <h2>Behavioral Baseline vs. Observed Traffic</h2>
+                <p class="panel-sub">Device baseline norm compared against observed volume &amp; anomaly score</p>
+              </div>
+              <span id="baseline-note" class="chip">Baseline: -</span>
+            </div>
+            <div class="svg-wrap">
+              <svg id="anomaly-svg" viewBox="0 0 640 230" role="img" aria-labelledby="anomaly-title">
+                <title id="anomaly-title">Traffic Volume Deviation and Anomaly Score Timeline</title>
+              </svg>
+            </div>
+          </article>
+
+          <article class="card panel narrative-card">
+            <div class="panel-header">
+              <h2>Attack Synopsis Narrative</h2>
+              <span class="chip" id="narrative-status">Live Synthesis</span>
+            </div>
+            <p id="executive-summary" class="summary-text" aria-live="polite"></p>
+            <div class="baseline-box">
+              <h3>Expected Device Baseline Profile</h3>
+              <p id="baseline-profile-text"></p>
+            </div>
+          </article>
+        </div>
+
+        <!-- Network Events & Anomalies Table -->
+        <article class="card panel">
+          <div class="panel-header">
+            <div>
+              <h2>Correlated Network Events &amp; Anomalies</h2>
+              <p class="panel-sub">Click any row to seek the timeline to that exact moment in the attack</p>
+            </div>
+            <div class="filter-tabs" role="group" aria-label="Event table filter">
+              <button type="button" class="btn btn-tab is-active" data-filter="all">All Events</button>
+              <button type="button" class="btn btn-tab" data-filter="anomalies">Anomalies Only</button>
+              <button type="button" class="btn btn-tab" data-filter="stage">Selected Stage</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table id="events-table">
+              <caption class="visually-hidden">Chronological network traffic events and anomaly detections up to the current playback position</caption>
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Source -> Destination</th>
+                  <th scope="col">Proto</th>
+                  <th scope="col">Observed Event &amp; Anomaly Reason</th>
+                  <th scope="col">Score</th>
+                </tr>
+              </thead>
+              <tbody id="events-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <!-- Right Stage & IOC Inspector -->
+      <aside class="inspector card panel" aria-label="Stage evidence and extracted indicators">
+        <div class="panel-header">
+          <div>
+            <span id="insp-order-badge" class="chip">Stage</span>
+            <h2 id="insp-title">Select a Stage</h2>
+          </div>
+          <span id="insp-severity" class="badge badge-low">NONE</span>
+        </div>
+
+        <div class="insp-section">
+          <div class="kv-row">
+            <span>MITRE Tactic</span>
+            <strong id="insp-tactic">-</strong>
+          </div>
+          <div class="kv-row">
+            <span>Technique</span>
+            <strong id="insp-technique">-</strong>
+          </div>
+          <div class="kv-row">
+            <span>Confidence</span>
+            <strong id="insp-confidence">-</strong>
+          </div>
+          <div class="kv-row">
+            <span>Behavior Delta</span>
+            <strong id="insp-delta">-</strong>
+          </div>
+          <div class="kv-row">
+            <span>Time Window</span>
+            <strong id="insp-window">-</strong>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <h3>How It Evolved</h3>
+          <p id="insp-narrative" class="insp-body">-</p>
+          <p id="insp-causal" class="causal-note">-</p>
+        </div>
+
+        <div class="insp-section">
+          <h3>Extracted Indicators (IOCs)</h3>
+          <ul id="insp-iocs" class="ioc-list"></ul>
+        </div>
+
+        <div class="insp-section">
+          <h3>Recommended Containment</h3>
+          <p id="insp-recommendation" class="rec-box">-</p>
+        </div>
+
+        <div class="insp-section">
+          <h3>All Active Attack IOCs</h3>
+          <ul id="all-iocs-list" class="ioc-list compact"></ul>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Native Modal Dialog showing underlying yaaf-common-wf Parallel Workflow Execution -->
+  <dialog id="workflow-dialog" closedby="any" aria-labelledby="workflow-dialog-title">
+    <div class="dialog-header">
+      <div>
+        <h1 id="workflow-dialog-title">yaaf-common-wf Correlation Execution Trace</h1>
+        <p class="muted" id="wf-meta-subtitle">Parallel fork/join pipeline execution trace</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" value="close" class="btn btn-ghost" autofocus>Close</button>
+      </form>
+    </div>
+
+    <div class="wf-dag" aria-label="Workflow topology summary">
+      <div class="wf-node">Start Trigger</div>
+      <div class="wf-arrow" aria-hidden="true">-&gt;</div>
+      <div class="wf-node">Ingest &amp; Baseline</div>
+      <div class="wf-arrow" aria-hidden="true">-&gt;</div>
+      <div class="wf-node wf-fork">Parallel Fork</div>
+      <div class="wf-branches">
+        <div class="wf-branch">Branch 1: Detect Port Scan -&gt; Correlate Rogue DNS &amp; Delivery</div>
+        <div class="wf-branch">Branch 2: Detect Behavior Shift -&gt; Correlate Exfiltration</div>
+      </div>
+      <div class="wf-node wf-fork">Join Signals</div>
+      <div class="wf-arrow" aria-hidden="true">-&gt;</div>
+      <div class="wf-node">Synthesize Synopsis -&gt; Score Risk -&gt; End</div>
+    </div>
+
+    <div class="table-scroll">
+      <table>
+        <caption class="visually-hidden">Executed yaaf-common-wf workflow steps for the current correlation run</caption>
+        <thead>
+          <tr>
+            <th scope="col">Step ID</th>
+            <th scope="col">Step Name</th>
+            <th scope="col">Type</th>
+            <th scope="col">Task</th>
+            <th scope="col">Branch</th>
+            <th scope="col">Status</th>
+            <th scope="col">Duration</th>
+          </tr>
+        </thead>
+        <tbody id="wf-steps-tbody"></tbody>
+      </table>
+    </div>
+  </dialog>
+</body>
+</html>

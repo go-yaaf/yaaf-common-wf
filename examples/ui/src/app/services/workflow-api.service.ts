@@ -18,10 +18,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class WorkflowApiService {
   private readonly http = inject(HttpClient);
-  private readonly baseUrl =
-    typeof window !== 'undefined' && window.location.port === '4200'
-      ? 'http://localhost:8080/api/v1'
-      : '/api/v1';
+  private readonly baseUrl = '/api/v1';
 
   getCatalog(): Observable<TaskCatalog> {
     return this.http.get<TaskCatalog>(`${this.baseUrl}/tasks`);

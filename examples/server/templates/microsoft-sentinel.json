@@ -1,0 +1,79 @@
+{
+  "id": "microsoft-sentinel",
+  "name": "Microsoft Sentinel (Logs Ingestion API)",
+  "version": "1.0",
+  "description": "Acquires a Microsoft Entra ID OAuth2 bearer token for Azure Monitor and ingests security alerts as a JSON array into a Microsoft Sentinel Log Analytics custom table via a Data Collection Rule (DCR) and Data Collection Endpoint (DCE).",
+  "category": "Event",
+  "vendor": "microsoft",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "tenant_id", "value": "" },
+    { "key": "client_id", "value": "" },
+    { "key": "client_secret", "value": "" },
+    { "key": "dce_endpoint", "value": "" },
+    { "key": "dcr_immutable_id", "value": "" },
+    { "key": "stream_name", "value": "Custom-ShieldEdgeAlerts_CL" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Send a security alert event to Microsoft Sentinel via Azure Monitor Logs Ingestion API",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event",
+        "user": "$.user"
+      }
+    },
+    {
+      "id": "get-token",
+      "name": "Get Entra ID Token",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "https://login.microsoftonline.com/{{config.tenant_id}}/oauth2/v2.0/token",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=client_credentials&client_id={{config.client_id}}&client_secret={{config.client_secret}}&scope=https%3A%2F%2Fmonitor.azure.com%2F.default",
+        "failOnErrorStatus": true
+      },
+      "setContext": {
+        "access_token": "$.body.access_token"
+      }
+    },
+    {
+      "id": "ingest-event",
+      "name": "Ingest Security Event",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.dce_endpoint}}/dataCollectionRules/{{config.dcr_immutable_id}}/streams/{{config.stream_name}}?api-version=2023-01-01",
+        "headers": {
+          "Authorization": "Bearer {{ctx.access_token}}",
+          "Content-Type": "application/json"
+        },
+        "body": "[{\"TimeGenerated\":\"{{ctx.event.startTime}}\",\"SourceSystem\":\"Shield Edge\",\"AlertId\":\"{{ctx.event.alertId}}\",\"AccountId\":\"{{ctx.event.accountId}}\",\"EventType\":\"{{ctx.event.type}}\",\"EventCategory\":\"{{ctx.event.category}}\",\"Severity\":{{ctx.event.severity}},\"SourceIP\":\"{{ctx.event.sourceIp}}\",\"DestinationIP\":\"{{ctx.event.targetIp}}\",\"DeviceId\":\"{{ctx.device.id}}\",\"ExternalId\":\"{{ctx.device.externalId}}\",\"DeviceStatus\":\"{{ctx.device.status}}\",\"Country\":\"{{ctx.device.country}}\",\"Operator\":\"{{ctx.device.operator}}\",\"ApiClient\":\"{{ctx.user.apiClient}}\"}]",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "get-token" },
+    { "from": "get-token", "to": "ingest-event" },
+    { "from": "ingest-event", "to": "end" }
+  ]
+}

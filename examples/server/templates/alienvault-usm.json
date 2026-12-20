@@ -1,0 +1,57 @@
+{
+  "id": "alienvault-usm",
+  "name": "AlienVault USM Anywhere (Webhook API)",
+  "version": "1.0",
+  "description": "Pushes a security alert JSON event directly into LevelBlue / AlienVault USM Anywhere via its HTTP Webhook ingestion endpoint (/api/1.0/webhook/push) authenticated with an API_KEY header.",
+  "category": "Event",
+  "vendor": "alienvault",
+  "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}",
+  "startStepId": "start",
+  "config": [
+    { "key": "usm_url", "value": "" },
+    { "key": "api_key", "value": "" }
+  ],
+  "steps": [
+    {
+      "id": "start",
+      "name": "Start",
+      "type": 4,
+      "trigger": 1,
+      "config": {
+        "description": "Send a security alert event to AlienVault USM Anywhere via Webhook API",
+        "sampleInput": "{\"device\":{\"id\":\"dev-101\",\"externalId\":\"SIM-9001\",\"status\":\"Active\",\"country\":\"US\",\"operator\":\"Carrier-A\"},\"user\":{\"apiClient\":\"edge-gateway\"},\"event\":{\"alertId\":\"ALT-501\",\"accountId\":\"ACC-42\",\"type\":\"PortScan\",\"category\":\"Network\",\"severity\":4,\"sourceIp\":\"203.0.113.45\",\"targetIp\":\"10.0.1.25\",\"startTime\":\"2026-12-16T10:00:00Z\"}}"
+      },
+      "setContext": {
+        "device": "$.device",
+        "event": "$.event",
+        "user": "$.user"
+      }
+    },
+    {
+      "id": "push-event",
+      "name": "Push Event to USM Webhook",
+      "type": 1,
+      "task": "http.request",
+      "httpConfig": {
+        "verb": "POST",
+        "endpoint": "{{config.usm_url}}/api/1.0/webhook/push",
+        "headers": {
+          "API_KEY": "{{config.api_key}}",
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        "body": "{\"source\":\"Shield Edge\",\"timestamp\":\"{{ctx.event.startTime}}\",\"alert_id\":\"{{ctx.event.alertId}}\",\"account_id\":\"{{ctx.event.accountId}}\",\"event_type\":\"{{ctx.event.type}}\",\"event_category\":\"{{ctx.event.category}}\",\"severity\":{{ctx.event.severity}},\"source_ip\":\"{{ctx.event.sourceIp}}\",\"destination_ip\":\"{{ctx.event.targetIp}}\",\"device_id\":\"{{ctx.device.id}}\",\"external_id\":\"{{ctx.device.externalId}}\",\"device_status\":\"{{ctx.device.status}}\",\"country\":\"{{ctx.device.country}}\",\"operator\":\"{{ctx.device.operator}}\",\"api_client\":\"{{ctx.user.apiClient}}\"}",
+        "failOnErrorStatus": true
+      }
+    },
+    {
+      "id": "end",
+      "name": "Done",
+      "type": 5
+    }
+  ],
+  "transitions": [
+    { "from": "start", "to": "push-event" },
+    { "from": "push-event", "to": "end" }
+  ]
+}
