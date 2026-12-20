@@ -139,19 +139,30 @@ PUSH=true DOCKER_USER=yourdockerhubuser TAG=v1.0.0 ./examples/server/build/build
 
 ## Deploying to Google Cloud Run
 
-Google Cloud Run deploys `linux/amd64` containers listening on `PORT` (`8080`). Because Cloud Run pulls images from Artifact Registry (or an Artifact Registry Remote Repository mirroring Docker Hub), configure a remote/mirrored Artifact Registry image or mirror your Docker Hub tag before deploying:
+Deployment is done by the manually triggered GitHub Actions workflow `.github/workflows/deploy-wf-server-cloudrun.yml` (**Actions → Deploy Workflow Server to Cloud Run → Run workflow**, then enter the image tag, e.g. `1.0.42`). Images are built and pushed by `.github/workflows/docker-build-publish.yml`.
 
 ```bash
-# 1. Store DATABASE_URI securely in Secret Manager
+# Store DATABASE_URI securely in Secret Manager, then set the DB_SECRET_NAME repository variable to its name
 printf 'postgresql://workflow:PASSWORD@/yaaf_wf?host=/cloudsql/PROJECT:REGION:INSTANCE&sslmode=disable' | \
   gcloud secrets create yaaf-wf-db-uri --data-file=-
-
-# 2. Deploy with Artifact Registry remote repository / mirrored Docker Hub image
-PROJECT_ID=my-gcp-project \
-REGION=us-central1 \
-IMAGE=us-central1-docker.pkg.dev/my-gcp-project/dockerhub-remote/yourdockerhubuser/yaaf-wf-server:v1.0.0 \
-DB_SECRET_NAME=yaaf-wf-db-uri \
-RDS_INSTANCE_NAME=my-gcp-project:us-central1:my-pg-instance \
-  ./examples/server/build/deploy-cloudrun.sh
 ```
+
+Configure these under **Settings → Secrets and variables → Actions** (repository level):
+
+| Name | Kind | Required | Description |
+| --- | --- | --- | --- |
+| `GCP_PROJECT_ID` | Variable | Yes | Google Cloud project ID |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` + `GCP_SERVICE_ACCOUNT` | Secrets | One auth method | Workload Identity Federation (recommended) |
+| `GCP_SA_KEY` | Secret | One auth method | Service account key JSON |
+| `GCP_REGION` | Variable | No | Default `us-central1` |
+| `CLOUDRUN_SERVICE_NAME` | Variable | No | Default `poc-workflow` |
+| `DOCKER_IMAGE` | Variable | No | Default `shieldiot/poc-workflow` (deployed as `docker.io/<image>:<tag>`) |
+| `CLOUDRUN_IMAGE_REPO` | Variable | No | Artifact Registry repo mirroring Docker Hub (deployed as `<repo>:<tag>`) |
+| `DB_SECRET_NAME` | Variable | No | Secret Manager secret holding `DATABASE_URI` (recommended) |
+| `DATABASE_URI` | Secret | No | Plain `DATABASE_URI`, used only when `DB_SECRET_NAME` is empty |
+| `RDS_INSTANCE_NAME` | Variable | No | Cloud SQL instance connection name (`project:region:instance`) |
+| `TASK_DATABASE_URI`, `DATACACHE_URI`, `MESSAGING_URI` | Secrets | No | Task backends for `db.query`, `cache.op`, `mq.publish` |
+| `SEED_DATA`, `SCHEDULER_ENABLED`, `LOG_LEVEL`, `LOG_JSON_FORMAT` | Variables | No | Defaults `true`, `true`, `INFO`, `true` |
+
+Each deploy fully replaces the service's environment variables and secrets with the values above.
 

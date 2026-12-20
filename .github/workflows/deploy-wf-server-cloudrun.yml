@@ -1,0 +1,119 @@
+name: Deploy Workflow Server to Cloud Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Docker image tag to deploy (e.g. 1.0.42, latest)'
+        required: true
+        default: 'latest'
+        type: string
+
+concurrency:
+  group: deploy-cloudrun
+  cancel-in-progress: false
+
+jobs:
+  deploy-cloudrun:
+    name: Deploy to Google Cloud Run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check GCP project
+        if: vars.GCP_PROJECT_ID == ''
+        run: |
+          echo "::error::Set the GCP_PROJECT_ID repository variable to deploy to Cloud Run."
+          exit 1
+
+      - name: Detect GCP authentication method
+        id: auth-mode
+        env:
+          WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -n "${WIF_PROVIDER}" ]; then
+            echo "mode=wif" >> "${GITHUB_OUTPUT}"
+          elif [ -n "${GCP_KEY}" ]; then
+            echo "mode=key" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::Set either GCP_WORKLOAD_IDENTITY_PROVIDER (+ GCP_SERVICE_ACCOUNT) or GCP_SA_KEY secrets to deploy to Cloud Run."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: steps.auth-mode.outputs.mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Authenticate to Google Cloud (Service Account Key)
+        if: steps.auth-mode.outputs.mode == 'key'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Prepare Cloud Run settings
+        id: run-flags
+        env:
+          CLOUDRUN_IMAGE_REPO: ${{ vars.CLOUDRUN_IMAGE_REPO }}
+          IMAGE_NAME: ${{ vars.DOCKER_IMAGE || 'shieldiot/poc-workflow' }}
+          TAG: ${{ inputs.tag }}
+          RDS_INSTANCE_NAME: ${{ vars.RDS_INSTANCE_NAME }}
+          SEED_DATA: ${{ vars.SEED_DATA || 'true' }}
+          SCHEDULER_ENABLED: ${{ vars.SCHEDULER_ENABLED || 'true' }}
+          LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
+          LOG_JSON_FORMAT: ${{ vars.LOG_JSON_FORMAT || 'true' }}
+          DB_SECRET_NAME: ${{ vars.DB_SECRET_NAME }}
+          DATABASE_URI: ${{ secrets.DATABASE_URI }}
+          TASK_DATABASE_URI: ${{ secrets.TASK_DATABASE_URI }}
+          DATACACHE_URI: ${{ secrets.DATACACHE_URI }}
+          MESSAGING_URI: ${{ secrets.MESSAGING_URI }}
+        run: |
+          if [ -n "${CLOUDRUN_IMAGE_REPO}" ]; then
+            echo "image=${CLOUDRUN_IMAGE_REPO}:${TAG}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "image=docker.io/${IMAGE_NAME}:${TAG}" >> "${GITHUB_OUTPUT}"
+          fi
+
+          FLAGS="--port=8080 --allow-unauthenticated --cpu=1 --memory=512Mi"
+          if [ -n "${RDS_INSTANCE_NAME}" ]; then
+            FLAGS="${FLAGS} --add-cloudsql-instances=${RDS_INSTANCE_NAME}"
+          fi
+          echo "flags=${FLAGS}" >> "${GITHUB_OUTPUT}"
+
+          # Optional variables are only set when non-empty (DATABASE_URI only when no Secret Manager secret is used)
+          ENV_VARS="SEED_DATA=${SEED_DATA}
+          SCHEDULER_ENABLED=${SCHEDULER_ENABLED}
+          LOG_LEVEL=${LOG_LEVEL}
+          LOG_JSON_FORMAT=${LOG_JSON_FORMAT}"
+          ENV_VARS="$(echo "${ENV_VARS}" | sed 's/^ *//')"
+          for name in RDS_INSTANCE_NAME TASK_DATABASE_URI DATACACHE_URI MESSAGING_URI; do
+            if [ -n "${!name}" ]; then
+              ENV_VARS="${ENV_VARS}"$'\n'"${name}=${!name}"
+            fi
+          done
+          if [ -z "${DB_SECRET_NAME}" ] && [ -n "${DATABASE_URI}" ]; then
+            ENV_VARS="${ENV_VARS}"$'\n'"DATABASE_URI=${DATABASE_URI}"
+          fi
+          {
+            echo "env_vars<<__ENV_VARS__"
+            echo "${ENV_VARS}"
+            echo "__ENV_VARS__"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Deploy service to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          region: ${{ vars.GCP_REGION || 'us-central1' }}
+          service: ${{ vars.CLOUDRUN_SERVICE_NAME || 'poc-workflow' }}
+          image: ${{ steps.run-flags.outputs.image }}
+          flags: ${{ steps.run-flags.outputs.flags }}
+          env_vars: ${{ steps.run-flags.outputs.env_vars }}
+          env_vars_update_strategy: overwrite
+          secrets: ${{ vars.DB_SECRET_NAME && format('DATABASE_URI={0}:latest', vars.DB_SECRET_NAME) || '' }}
+          secrets_update_strategy: overwrite
