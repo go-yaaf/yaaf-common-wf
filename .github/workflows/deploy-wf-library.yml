@@ -12,6 +12,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v3
 
@@ -27,15 +29,10 @@ jobs:
         run: go test -v ./...
 
       - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: v${{ env.major }}.${{ env.minor }}.${{ github.run_number }}
-          release_name: v${{ env.major }}.${{ env.minor }}.${{ github.run_number }}
-          draft: false
-          prerelease: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: v${{ env.major }}.${{ env.minor }}.${{ github.run_number }}
+        run: gh release create "${VERSION}" --target "${GITHUB_SHA}" --title "${VERSION}" --generate-notes
 
       - name: Update Go package repository
         run: curl https://proxy.golang.org/github.com/go-yaaf/yaaf-common-wf/@v/v${{ env.major }}.${{ env.minor }}.${{ github.run_number }}.info
