@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -33,10 +32,6 @@ func TestEntityChangeTriggerFiltersEventsShardsAndMetadata(t *testing.T) {
 	db, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-
-	st, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, st.InitDDL())
 
 	bus, err := messaging.NewInMemoryMessageBus()
 	require.NoError(t, err)
@@ -74,15 +69,14 @@ func TestEntityChangeTriggerFiltersEventsShardsAndMetadata(t *testing.T) {
 		Chain("start", "run", "end").
 		Build()
 	require.NoError(t, err)
-	require.NoError(t, st.SaveDefinition(ctx, defCreate))
-
 	engine, err := workflow.NewEngine(
 		reg,
-		st,
+		workflow.WithDatabase(db),
 		workflow.WithMessageBus(bus),
 		workflow.WithTriggerShardKey("tenant-eu"),
 	)
 	require.NoError(t, err)
+	require.NoError(t, engine.SaveDefinition(ctx, defCreate))
 	require.NoError(t, engine.StartTriggerListener(ctx))
 	defer engine.StopTriggerListener()
 

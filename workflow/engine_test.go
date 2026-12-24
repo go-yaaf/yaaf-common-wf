@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -24,11 +23,7 @@ func newTestEngine(t *testing.T, reg *workflow.TaskRegistry) *workflow.Engine {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	store, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, store.InitDDL())
-
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	require.NoError(t, err)
 	return engine
 }
@@ -746,44 +741,47 @@ func TestEngineTaskDependencyInjectionAndVisibility(t *testing.T) {
 		return def
 	}
 
-	// 1. Without injections (including typed-nil interfaces), Messaging/Database/Cache are hidden & rejected.
+	// 1. Without explicit task/bus/cache injections (including typed-nil interfaces):
+	//    db.query remains available via fallback to main DB, while mq.publish & cache.op are hidden & rejected.
 	storeDB, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
 	defer func() { _ = storeDB.Close() }()
-	store, err := yaafdb.NewStore(storeDB)
-	require.NoError(t, err)
-	require.NoError(t, store.InitDDL())
 
 	var typedNilCache *database.InMemoryDataCache
 	plainEngine, err := workflow.NewEngine(
 		reg,
-		store,
+		workflow.WithDatabase(storeDB),
 		workflow.WithTaskDatabase(database.IDatabase(nil)),
 		workflow.WithTaskMessageBus(messaging.IMessageBus(nil)),
 		workflow.WithTaskDataCache(typedNilCache),
 	)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"http.request"}, plainEngine.AvailableTasks())
-	assert.False(t, plainEngine.IsTaskAvailable("db.query"))
+	assert.Equal(t, []string{"db.query", "http.request"}, plainEngine.AvailableTasks())
+	assert.True(t, plainEngine.IsTaskAvailable("db.query"))
 	assert.False(t, plainEngine.IsTaskAvailable("mq.publish"))
 	assert.False(t, plainEngine.IsTaskAvailable("cache.op"))
 	assert.True(t, plainEngine.IsTaskAvailable("http.request"))
 
-	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("db.query")), workflow.ErrTaskNotFound)
+	assert.NoError(t, plainEngine.ValidateDefinition(makeDef("db.query")))
 	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("mq.publish")), workflow.ErrTaskNotFound)
 	assert.ErrorIs(t, plainEngine.ValidateDefinition(makeDef("cache.op")), workflow.ErrTaskNotFound)
 	assert.NoError(t, plainEngine.ValidateDefinition(makeDef("http.request")))
 
-	_, runErr := plainEngine.Run(context.Background(), makeDef("db.query"), json.RawMessage(`{}`))
-	require.ErrorIs(t, runErr, workflow.ErrTaskNotFound)
+	instFallback, runErr := plainEngine.Run(context.Background(), makeDef("db.query"), json.RawMessage(`{"ok":true}`))
+	require.NoError(t, runErr)
+	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, instFallback.Status)
 
-	// 2. Injecting TaskDatabase exposes only Database alongside non-injected tasks.
+	// 2. Injecting an explicit TaskDatabase keeps db.query available and uses taskDB.
 	taskDB, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
 	defer func() { _ = taskDB.Close() }()
 
-	dbOnlyEngine, err := workflow.NewEngine(reg, store, workflow.WithTaskDatabase(taskDB))
+	dbOnlyEngine, err := workflow.NewEngine(
+		reg,
+		workflow.WithDatabase(storeDB),
+		workflow.WithTaskDatabase(taskDB),
+	)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"db.query", "http.request"}, dbOnlyEngine.AvailableTasks())
 	inst, err := dbOnlyEngine.Run(context.Background(), makeDef("db.query"), json.RawMessage(`{"ok":true}`))
@@ -800,7 +798,7 @@ func TestEngineTaskDependencyInjectionAndVisibility(t *testing.T) {
 
 	fullEngine, err := workflow.NewEngine(
 		reg,
-		store,
+		workflow.WithDatabase(storeDB),
 		workflow.WithTaskDatabase(taskDB),
 		workflow.WithTaskMessageBus(taskBus),
 		workflow.WithTaskDataCache(taskCache),
@@ -813,4 +811,138 @@ func TestEngineTaskDependencyInjectionAndVisibility(t *testing.T) {
 		require.NoError(t, runTaskErr)
 		assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, res.Status)
 	}
+}
+
+func TestEngineDatabaseOptionsAndFallbacks(t *testing.T) {
+	ctx := context.Background()
+
+	mainDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = mainDB.Close() }()
+
+	instDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = instDB.Close() }()
+
+	taskDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = taskDB.Close() }()
+
+	var seenTaskDB database.IDatabase
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister("db.probe", func(taskCtx context.Context, in json.RawMessage) (json.RawMessage, error) {
+		db, ok := workflow.TaskDatabaseFromContext(taskCtx)
+		require.True(t, ok)
+		seenTaskDB = db
+		return in, nil
+	})
+
+	def, err := workflow.NewBuilder("db-routing", "DB Routing").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("probe", "db.probe").
+		AddFinal("end").
+		Chain("start", "probe", "end").
+		Build()
+	require.NoError(t, err)
+
+	// 1. Missing / nil / typed-nil WithDatabase must fail.
+	_, err = workflow.NewEngine(reg)
+	require.Error(t, err)
+	_, err = workflow.NewEngine(reg, workflow.WithDatabase(nil))
+	require.Error(t, err)
+	var typedNilDB *database.InMemoryDatabase
+	_, err = workflow.NewEngine(reg, workflow.WithDatabase(typedNilDB))
+	require.Error(t, err)
+
+	// 2. Only WithDatabase -> instanceDB and taskDB fall back to mainDB.
+	engMainOnly, err := workflow.NewEngine(reg, workflow.WithDatabase(mainDB))
+	require.NoError(t, err)
+	assert.Same(t, mainDB, engMainOnly.Database())
+	assert.Same(t, mainDB, engMainOnly.InstanceDatabase())
+	assert.Same(t, mainDB, engMainOnly.TaskDatabase())
+
+	require.NoError(t, engMainOnly.SaveDefinition(ctx, def))
+	inst1, err := engMainOnly.RunByID(ctx, "db-routing", json.RawMessage(`{"run":1}`))
+	require.NoError(t, err)
+	assert.Same(t, mainDB, seenTaskDB)
+
+	exists, err := mainDB.Exists(model.NewWorkflowDefinition, "db-routing")
+	require.NoError(t, err)
+	assert.True(t, exists)
+	exists, err = mainDB.Exists(model.NewWorkflowInstance, inst1.Id)
+	require.NoError(t, err)
+	assert.True(t, exists)
+
+	// 3. Explicit nil / typed-nil on optional DBs still fall back to mainDB.
+	engNilOpt, err := workflow.NewEngine(
+		reg,
+		workflow.WithDatabase(mainDB),
+		workflow.WithInstanceDatabase(nil),
+		workflow.WithTaskDatabase(typedNilDB),
+	)
+	require.NoError(t, err)
+	assert.Same(t, mainDB, engNilOpt.InstanceDatabase())
+	assert.Same(t, mainDB, engNilOpt.TaskDatabase())
+
+	// 4. Separate mainDB, instanceDB, and taskDB route each concern strictly to its own database.
+	mainDB2, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = mainDB2.Close() }()
+
+	engSplit, err := workflow.NewEngine(
+		reg,
+		workflow.WithDatabase(mainDB2),
+		workflow.WithInstanceDatabase(instDB),
+		workflow.WithTaskDatabase(taskDB),
+	)
+	require.NoError(t, err)
+	assert.Same(t, mainDB2, engSplit.Database())
+	assert.Same(t, instDB, engSplit.InstanceDatabase())
+	assert.Same(t, taskDB, engSplit.TaskDatabase())
+
+	tmpl := &model.WorkflowTemplate{
+		Name:        "Split Template",
+		Category:    model.TemplateCategories.ACTION,
+		StartStepId: "start",
+		Steps: []model.StepDefinition{
+			{Id: "start", Type: model.StepTypeCodes.INITIAL, Trigger: model.TriggerTypeCodes.MANUAL},
+			{Id: "end", Type: model.StepTypeCodes.FINAL},
+		},
+		Transitions: []model.Transition{{From: "start", To: "end"}},
+	}
+	tmpl.Id = "tpl-split"
+	require.NoError(t, engSplit.SaveTemplate(ctx, tmpl))
+	require.NoError(t, engSplit.SaveDefinition(ctx, def))
+
+	seenTaskDB = nil
+	inst2, err := engSplit.RunByID(ctx, "db-routing", json.RawMessage(`{"run":2}`))
+	require.NoError(t, err)
+	assert.Same(t, taskDB, seenTaskDB)
+
+	// Definitions & templates live only in mainDB2.
+	defInMain, err := mainDB2.Exists(model.NewWorkflowDefinition, "db-routing")
+	require.NoError(t, err)
+	assert.True(t, defInMain)
+	defInInst, err := instDB.Exists(model.NewWorkflowDefinition, "db-routing")
+	require.NoError(t, err)
+	assert.False(t, defInInst)
+	tmplInMain, err := mainDB2.Exists(model.NewWorkflowTemplate, "tpl-split")
+	require.NoError(t, err)
+	assert.True(t, tmplInMain)
+
+	// Instances live only in instDB.
+	instInMain, err := mainDB2.Exists(model.NewWorkflowInstance, inst2.Id)
+	require.NoError(t, err)
+	assert.False(t, instInMain)
+	instInInst, err := instDB.Exists(model.NewWorkflowInstance, inst2.Id)
+	require.NoError(t, err)
+	assert.True(t, instInInst)
+
+	// Verify DeleteInstance and DeleteDefinition work through Engine helpers.
+	require.NoError(t, engSplit.DeleteInstance(ctx, inst2.Id))
+	_, err = engSplit.GetInstance(ctx, inst2.Id)
+	assert.ErrorIs(t, err, workflow.ErrInstanceNotFound)
+	require.NoError(t, engSplit.DeleteDefinition(ctx, "db-routing"))
+	_, err = engSplit.GetDefinition(ctx, "db-routing")
+	assert.ErrorIs(t, err, workflow.ErrDefinitionNotFound)
 }

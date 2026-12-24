@@ -76,12 +76,13 @@ type Response struct {
 	Row          entity.Json   `json:"row,omitempty"`
 }
 
-// Task executes parameterized SQL queries/commands using the IDatabase injected on the workflow Engine
-// via workflow.WithTaskDatabase (or an explicit DbConfig.DSN override).
+// Task executes parameterized SQL queries/commands using the IDatabase resolved from the workflow Engine
+// (workflow.WithTaskDatabase when provided, otherwise the main database from workflow.WithDatabase)
+// or an explicit DbConfig.DSN override.
 var Task workflow.TaskFunc = New(nil)
 
 // New creates a Database TaskFunc backed by the provided yaaf-common database.IDatabase.
-// When DbConfig.DSN is empty and db is nil, the task resolves TaskDatabase from the workflow Engine execution context.
+// When DbConfig.DSN is empty and db is nil, the task resolves TaskDatabase (or main database fallback) from the workflow Engine execution context.
 func New(db database.IDatabase) workflow.TaskFunc {
 	return newTask(db, nil)
 }

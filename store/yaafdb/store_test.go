@@ -68,7 +68,13 @@ func TestStoreDefinitionCRUD(t *testing.T) {
 
 func TestStoreWithEngineEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	store := newTestStore(t)
+	db, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	store, err := yaafdb.NewStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.InitDDL())
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister("greet", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {
@@ -88,7 +94,7 @@ func TestStoreWithEngineEndToEnd(t *testing.T) {
 		Build()
 	require.NoError(t, err)
 
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	require.NoError(t, err)
 
 	require.NoError(t, engine.SaveDefinition(ctx, def))

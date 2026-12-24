@@ -19,7 +19,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
+	wfserver "github.com/go-yaaf/yaaf-common-wf/server"
 )
+
+type TaskCatalog = wfserver.TaskCatalog
 
 func doRequest(t *testing.T, handler http.Handler, method, target string, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -60,7 +63,7 @@ func TestServerHealthAndTaskCatalog(t *testing.T) {
 	assert.Contains(t, catalog.Tasks, "http.request")
 	assert.Contains(t, catalog.Tasks, "smtp.send")
 	assert.NotContains(t, catalog.Tasks, "mq.publish")
-	assert.NotContains(t, catalog.Tasks, "db.query")
+	assert.Contains(t, catalog.Tasks, "db.query")
 	assert.NotContains(t, catalog.Tasks, "cache.op")
 	assert.Contains(t, catalog.Tasks, "ai.prompt")
 	assert.Contains(t, catalog.Tasks, "json.map")
@@ -493,34 +496,34 @@ func TestServerConfigAndIdempotentSeeding(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = app.Close(context.Background()) }()
 
-	defs, totalDefs, err := app.service.ListDefinitions(context.Background(), "", 1, 50)
+	defs, totalDefs, err := app.wfServer.Service().ListDefinitions(context.Background(), "", 1, 50)
 	require.NoError(t, err)
 	assert.Equal(t, 0, totalDefs)
 	assert.Empty(t, defs)
 
-	tmpls, totalTmpls, err := app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
+	tmpls, totalTmpls, err := app.wfServer.Service().ListTemplates(context.Background(), "", "", "", 1, 50)
 	require.NoError(t, err)
 	assert.Equal(t, 0, totalTmpls)
 	assert.Empty(t, tmpls)
 
 	// Running seed functions twice against the same store is idempotent
-	require.NoError(t, seedSampleWorkflows(context.Background(), app.service))
-	require.NoError(t, seedSampleWorkflows(context.Background(), app.service))
-	require.NoError(t, seedSampleTemplates(context.Background(), app.service))
-	require.NoError(t, seedSampleTemplates(context.Background(), app.service))
+	require.NoError(t, wfserver.SeedSampleWorkflows(context.Background(), app.wfServer.Service()))
+	require.NoError(t, wfserver.SeedSampleWorkflows(context.Background(), app.wfServer.Service()))
+	require.NoError(t, wfserver.SeedTemplatesFromFS(context.Background(), app.wfServer.Service(), embeddedTemplateFS, "templates/*.json"))
+	require.NoError(t, wfserver.SeedTemplatesFromFS(context.Background(), app.wfServer.Service(), embeddedTemplateFS, "templates/*.json"))
 
-	_, totalDefs, err = app.service.ListDefinitions(context.Background(), "", 1, 50)
+	_, totalDefs, err = app.wfServer.Service().ListDefinitions(context.Background(), "", 1, 50)
 	require.NoError(t, err)
 	assert.Equal(t, 2, totalDefs)
 
-	_, totalTmpls, err = app.service.ListTemplates(context.Background(), "", "", "", 1, 50)
+	_, totalTmpls, err = app.wfServer.Service().ListTemplates(context.Background(), "", "", "", 1, 50)
 	require.NoError(t, err)
 	assert.Equal(t, 12, totalTmpls)
 
 	// Invalid database URI scheme fails fast with a descriptive error
 	_, err = NewApplicationWithConfig(ServerConfig{DatabaseURI: "mysql://user:pass@localhost:3306/wf"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported DATABASE_URI scheme")
+	assert.Contains(t, err.Error(), "unsupported database URI scheme")
 }
 
 func TestServerEntityChangeTriggerEndToEnd(t *testing.T) {
@@ -532,7 +535,7 @@ func TestServerEntityChangeTriggerEndToEnd(t *testing.T) {
 
 	// Publish an ENTITY-{table}-{key} creation message matching the seeded "sample-order" workflow
 	// (INITIAL trigger: ENTITY_CHANGE, entityName: "Order", events: ["create"])
-	err = app.bus.Publish(&messaging.EntityMessage{
+	err = app.wfServer.MessageBus().Publish(&messaging.EntityMessage{
 		BaseMessage: messaging.BaseMessage{
 			MsgTopic:     "ENTITY-orders-",
 			MsgOpCode:    int(entity.AddEntity),
@@ -648,7 +651,7 @@ func TestServerTaskConnectivityVisibilityAndExecution(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = taskCache.Close() }()
 
-	// 1. Selective injection: only TaskDataCache provided -> cache.op visible, db.query & mq.publish hidden.
+	// 1. Selective injection: only TaskDataCache provided -> cache.op visible, db.query visible via main DB fallback, mq.publish hidden.
 	cacheOnlyApp, err := NewApplicationWithConfig(ServerConfig{
 		SeedData:      false,
 		TaskDataCache: taskCache,
@@ -661,7 +664,7 @@ func TestServerTaskConnectivityVisibilityAndExecution(t *testing.T) {
 	var cat TaskCatalog
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &cat))
 	assert.Contains(t, cat.Tasks, "cache.op")
-	assert.NotContains(t, cat.Tasks, "db.query")
+	assert.Contains(t, cat.Tasks, "db.query")
 	assert.NotContains(t, cat.Tasks, "mq.publish")
 
 	// 2. Full injection of TaskDatabase, TaskMessageBus, and TaskDataCache -> all three visible and runnable.
@@ -709,4 +712,33 @@ func TestServerTaskConnectivityVisibilityAndExecution(t *testing.T) {
 	require.NotNil(t, runResp.Entity)
 	assert.Equal(t, model.WorkflowStatusCodes.COMPLETED, runResp.Entity.Status)
 	assert.JSONEq(t, `{"operation":"GET","key":"greeting","found":true,"value":"hello"}`, string(runResp.Entity.Output))
+}
+
+func TestServerSeparateInstanceDatabase(t *testing.T) {
+	instDB, err := database.NewInMemoryDatabase()
+	require.NoError(t, err)
+	defer func() { _ = instDB.Close() }()
+
+	app, err := NewApplicationWithConfig(ServerConfig{
+		SeedData:         true,
+		InstanceDatabase: instDB,
+	})
+	require.NoError(t, err)
+	defer func() { _ = app.Close(context.Background()) }()
+
+	h := app.server.Handler()
+	rec := doRequest(t, h, http.MethodPost, "/api/v1/workflows/sample-order/run", `{"orderId":"ORD-SEP","amount":50}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var runResp yaafrest.EntityResponse[*model.WorkflowInstance]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &runResp))
+	require.NotNil(t, runResp.Entity)
+
+	inMain, err := app.wfServer.Database().Exists(model.NewWorkflowInstance, runResp.Entity.Id)
+	require.NoError(t, err)
+	assert.False(t, inMain)
+
+	inInst, err := instDB.Exists(model.NewWorkflowInstance, runResp.Entity.Id)
+	require.NoError(t, err)
+	assert.True(t, inInst)
 }

@@ -20,40 +20,47 @@ import (
 // EngineOption configures an Engine instance.
 type EngineOption func(*Engine)
 
-// WithInstanceStore sets the InstanceStore used to persist and query workflow runs.
-func WithInstanceStore(store InstanceStore) EngineOption {
+// WithDatabase sets the required main database.IDatabase used to persist workflow definitions
+// and templates. It also serves as the fallback database for workflow instances and tasks when
+// WithInstanceDatabase or WithTaskDatabase are not provided (or are nil).
+func WithDatabase(db database.IDatabase) EngineOption {
 	return func(e *Engine) {
-		if store != nil {
-			e.instances = store
+		if isConcreteNonNil(db) {
+			e.mainDB = db
+		} else {
+			e.mainDB = nil
 		}
 	}
 }
 
-// WithDefinitionStore sets the DefinitionStore used to look up definitions by ID.
-func WithDefinitionStore(store DefinitionStore) EngineOption {
+// WithInstanceDatabase sets an optional database.IDatabase dedicated to workflow instances.
+// When omitted (or nil), the Engine uses the main database provided via WithDatabase.
+func WithInstanceDatabase(db database.IDatabase) EngineOption {
 	return func(e *Engine) {
-		if store != nil {
-			e.definitions = store
+		if isConcreteNonNil(db) {
+			e.instanceDB = db
+		} else {
+			e.instanceDB = nil
 		}
 	}
 }
 
-// WithTemplateStore sets the TemplateStore used to persist and query workflow templates.
-func WithTemplateStore(store TemplateStore) EngineOption {
-	return func(e *Engine) {
-		if store != nil {
-			e.templates = store
-		}
-	}
-}
-
-// WithTaskDatabase injects a concrete database.IDatabase for Database ("db.query") tasks.
-// When omitted (or nil), "db.query" is hidden from AvailableTasks and rejected during validation.
+// WithTaskDatabase sets an optional database.IDatabase used by Database ("db.query") tasks.
+// When omitted (or nil), the Engine uses the main database provided via WithDatabase.
 func WithTaskDatabase(db database.IDatabase) EngineOption {
 	return func(e *Engine) {
 		if isConcreteNonNil(db) {
 			e.taskDB = db
+		} else {
+			e.taskDB = nil
 		}
+	}
+}
+
+// WithShardKey sets an optional yaaf-common sharding/tenant key for workflow database queries and writes.
+func WithShardKey(key string) EngineOption {
+	return func(e *Engine) {
+		e.shardKey = key
 	}
 }
 
@@ -87,12 +94,16 @@ const (
 // orchestrates sequential, parallel (fork/join), and conditional routes, and tracks/logs instances.
 type Engine struct {
 	registry        *TaskRegistry
+	mainDB          database.IDatabase
+	instanceDB      database.IDatabase
+	taskDB          database.IDatabase
+	shardKey        string
+	store           *dbStore
 	instances       InstanceStore
 	definitions     DefinitionStore
 	templates       TemplateStore
 	bus             messaging.IMessageBus
 	cache           database.IDataCache
-	taskDB          database.IDatabase
 	taskBus         messaging.IMessageBus
 	taskCache       database.IDataCache
 	triggerShardKey string
@@ -115,21 +126,16 @@ type Engine struct {
 	debugSessions map[string]*DebugSession
 }
 
-// NewEngine creates a new workflow Engine with the given TaskRegistry and Store.
-// The store (e.g. created via yaafdb.NewStore(db) from the host's database.IDatabase)
-// is injected by the caller and is required.
-func NewEngine(registry *TaskRegistry, store Store, opts ...EngineOption) (*Engine, error) {
-	if store == nil {
-		return nil, fmt.Errorf("workflow: store cannot be nil")
-	}
+// NewEngine creates a new workflow Engine with the given TaskRegistry and options.
+// The main database must be provided via WithDatabase. Optional instance and task databases
+// may be supplied via WithInstanceDatabase and WithTaskDatabase; when omitted or nil,
+// both fall back to the main database.
+func NewEngine(registry *TaskRegistry, opts ...EngineOption) (*Engine, error) {
 	if registry == nil {
 		registry = NewTaskRegistry()
 	}
 	e := &Engine{
 		registry:      registry,
-		instances:     store,
-		definitions:   store,
-		templates:     store,
 		schedTick:     time.Second,
 		schedClock:    time.Now,
 		schedStates:   make(map[string]*scheduleRuntimeState),
@@ -138,17 +144,72 @@ func NewEngine(registry *TaskRegistry, store Store, opts ...EngineOption) (*Engi
 		debugSessions: make(map[string]*DebugSession),
 	}
 	for _, opt := range opts {
-		opt(e)
+		if opt != nil {
+			opt(e)
+		}
+	}
+	if !isConcreteNonNil(e.mainDB) {
+		return nil, fmt.Errorf("workflow: main database cannot be nil (use WithDatabase)")
+	}
+	if !isConcreteNonNil(e.instanceDB) {
+		e.instanceDB = e.mainDB
+	}
+	if !isConcreteNonNil(e.taskDB) {
+		e.taskDB = e.mainDB
+	}
+
+	st := newDBStore(e.mainDB, e.instanceDB, e.shardKey)
+	e.store = st
+	e.instances = st
+	e.definitions = st
+	e.templates = st
+
+	if err := e.InitDDL(); err != nil {
+		return nil, fmt.Errorf("workflow: init ddl: %w", err)
 	}
 	return e, nil
 }
 
-// TaskDatabase returns the injected database.IDatabase used for "db.query" tasks, or nil.
+// Database returns the main database.IDatabase configured via WithDatabase.
+func (e *Engine) Database() database.IDatabase {
+	if e == nil {
+		return nil
+	}
+	return e.mainDB
+}
+
+// InstanceDatabase returns the database.IDatabase used for workflow instances
+// (WithInstanceDatabase when provided, otherwise the main database).
+func (e *Engine) InstanceDatabase() database.IDatabase {
+	if e == nil {
+		return nil
+	}
+	return e.instanceDB
+}
+
+// TaskDatabase returns the database.IDatabase used for "db.query" tasks
+// (WithTaskDatabase when provided, otherwise the main database).
 func (e *Engine) TaskDatabase() database.IDatabase {
 	if e == nil {
 		return nil
 	}
 	return e.taskDB
+}
+
+// Store returns the Engine's internal Store backed by the main and instance databases.
+func (e *Engine) Store() Store {
+	if e == nil || e.store == nil {
+		return nil
+	}
+	return e.store
+}
+
+// InitDDL creates workflow tables and indexes on the configured main and instance databases.
+func (e *Engine) InitDDL() error {
+	if e == nil || e.store == nil {
+		return fmt.Errorf("workflow: database store is not initialized")
+	}
+	return e.store.InitDDL()
 }
 
 // TaskMessageBus returns the injected messaging.IMessageBus used for "mq.publish" tasks, or nil.
@@ -247,6 +308,37 @@ func (e *Engine) SaveDefinition(ctx context.Context, def *model.WorkflowDefiniti
 		return ErrNoDefinitionStore
 	}
 	if err := e.definitions.SaveDefinition(ctx, def); err != nil {
+		return err
+	}
+	if e.isTriggerListenerRunning() {
+		_ = e.SyncEntityChangeTriggers(ctx)
+	}
+	return nil
+}
+
+// GetDefinition retrieves a workflow definition by ID from the main database store.
+func (e *Engine) GetDefinition(ctx context.Context, id string) (*model.WorkflowDefinition, error) {
+	if e.definitions == nil {
+		return nil, ErrNoDefinitionStore
+	}
+	return e.definitions.GetDefinition(ctx, id)
+}
+
+// ListDefinitions returns all workflow definitions from the main database store.
+func (e *Engine) ListDefinitions(ctx context.Context) ([]*model.WorkflowDefinition, error) {
+	if e.definitions == nil {
+		return nil, ErrNoDefinitionStore
+	}
+	return e.definitions.ListDefinitions(ctx)
+}
+
+// DeleteDefinition removes a workflow definition by ID from the main database store.
+// When the entity change trigger listener is running, subscriptions are refreshed automatically.
+func (e *Engine) DeleteDefinition(ctx context.Context, id string) error {
+	if e.definitions == nil {
+		return ErrNoDefinitionStore
+	}
+	if err := e.definitions.DeleteDefinition(ctx, id); err != nil {
 		return err
 	}
 	if e.isTriggerListenerRunning() {
@@ -378,6 +470,11 @@ func (e *Engine) GetInstance(ctx context.Context, instanceID string) (*model.Wor
 // ListInstances queries tracked workflow instances from the store.
 func (e *Engine) ListInstances(ctx context.Context, filter model.InstanceFilter) ([]*model.WorkflowInstance, error) {
 	return e.instances.ListInstances(ctx, filter)
+}
+
+// DeleteInstance removes a tracked workflow instance by ID from the instance database store.
+func (e *Engine) DeleteInstance(ctx context.Context, instanceID string) error {
+	return e.instances.DeleteInstance(ctx, instanceID)
 }
 
 func (e *Engine) newInstance(def *model.WorkflowDefinition, input json.RawMessage) *model.WorkflowInstance {

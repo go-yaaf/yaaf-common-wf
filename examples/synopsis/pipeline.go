@@ -10,7 +10,6 @@ import (
 	"github.com/go-yaaf/yaaf-common/database"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -50,15 +49,6 @@ func NewCorrelator() (*Correlator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create in-memory db: %w", err)
 	}
-	store, err := yaafdb.NewStore(db)
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create workflow store: %w", err)
-	}
-	if err := store.InitDDL(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("init workflow ddl: %w", err)
-	}
 
 	reg := registerCorrelationTasks()
 
@@ -89,7 +79,7 @@ func NewCorrelator() (*Correlator, error) {
 		return nil, fmt.Errorf("build correlation workflow: %w", err)
 	}
 
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("create workflow engine: %w", err)

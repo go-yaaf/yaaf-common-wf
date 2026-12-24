@@ -1,10 +1,11 @@
-package main
+package server
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/go-yaaf/yaaf-common/entity"
@@ -13,26 +14,50 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
-// region Service structure and factory method -------------------------------------------------------------------------
+// ServiceOption configures optional behavior on WorkflowService.
+type ServiceOption func(*WorkflowService)
 
-// WorkflowService encapsulates business logic for managing workflow definitions,
-// running/canceling workflow instances, and querying the task catalog.
-type WorkflowService struct {
-	store    workflow.Store
-	registry *workflow.TaskRegistry
-	engine   *workflow.Engine
-}
-
-// NewWorkflowService creates a new WorkflowService.
-func NewWorkflowService(store workflow.Store, registry *workflow.TaskRegistry, engine *workflow.Engine) *WorkflowService {
-	return &WorkflowService{
-		store:    store,
-		registry: registry,
-		engine:   engine,
+// WithTemplateFS configures the filesystem and directory used by LoadTemplateImage
+// to serve workflow template logo images (default dir: "templates").
+func WithTemplateFS(fsys fs.FS, dir string) ServiceOption {
+	return func(s *WorkflowService) {
+		s.templateFS = fsys
+		if clean := strings.Trim(strings.TrimSpace(dir), "/"); clean != "" {
+			s.templateDir = clean
+		}
 	}
 }
 
-// endregion
+// WorkflowService encapsulates business logic for managing workflow definitions,
+// workflow templates, running/canceling workflow instances, debugging, and task catalog queries.
+type WorkflowService struct {
+	store       workflow.Store
+	registry    *workflow.TaskRegistry
+	engine      *workflow.Engine
+	templateFS  fs.FS
+	templateDir string
+}
+
+// NewWorkflowService creates a new WorkflowService.
+func NewWorkflowService(store workflow.Store, registry *workflow.TaskRegistry, engine *workflow.Engine, opts ...ServiceOption) *WorkflowService {
+	svc := &WorkflowService{
+		store:       store,
+		registry:    registry,
+		engine:      engine,
+		templateDir: "templates",
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
+}
+
+// LoadTemplateImage loads an embedded/virtual template image matching id from the configured TemplateFS.
+func (s *WorkflowService) LoadTemplateImage(id string) ([]byte, string, bool) {
+	return LoadTemplateImageFromFS(s.templateFS, s.templateDir, id)
+}
 
 // region Definition operations ----------------------------------------------------------------------------------------
 
@@ -221,7 +246,6 @@ func (s *WorkflowService) DeleteTemplate(ctx context.Context, id string) error {
 func (s *WorkflowService) RunWorkflow(ctx context.Context, definitionID string, input json.RawMessage) (*model.WorkflowInstance, error) {
 	inst, err := s.engine.RunByID(ctx, definitionID, input)
 	if err != nil {
-		// If the workflow ran and failed during execution, still return the tracked instance alongside the error.
 		if inst != nil {
 			return inst, err
 		}

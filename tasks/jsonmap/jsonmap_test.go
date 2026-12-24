@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/tasks/jsonmap"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
@@ -20,10 +19,6 @@ func TestJSONMapTask(t *testing.T) {
 	db, err := database.NewInMemoryDatabase()
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-
-	store, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, store.InitDDL())
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister(jsonmap.TaskName, jsonmap.Task)
@@ -53,7 +48,7 @@ func TestJSONMapTask(t *testing.T) {
 		Build()
 	require.NoError(t, err)
 
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	require.NoError(t, err)
 
 	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{"order":{"id":"ORD-1","amount":99.5}}`))

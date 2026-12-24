@@ -15,16 +15,18 @@ import (
 // ServerConfig holds runtime configuration injected via environment variables, CLI flags,
 // or programmatically when embedding the server in a host application.
 type ServerConfig struct {
-	Port            int
-	UIDir           string
-	DatabaseURI     string                // Workflow persistence DB URI: empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
-	TaskDatabaseURI string                // Optional TaskDatabase URI for db.query tasks ("memory" or postgresql://...)
-	DataCacheURI    string                // Optional TaskDataCache URI for cache.op tasks (redis://..., rediss://..., or "memory")
-	MessagingURI    string                // Optional TaskMessageBus URI for mq.publish tasks & DB change events (redis://..., rediss://..., or "memory")
-	TaskDatabase    database.IDatabase    // Optional concrete TaskDatabase injected programmatically
-	TaskMessageBus  messaging.IMessageBus // Optional concrete TaskMessageBus injected programmatically
-	TaskDataCache   database.IDataCache   // Optional concrete TaskDataCache injected programmatically
-	ShardKey        string                // Optional tenant/shard key passed to yaafdb.WithShardKey
+	Port                int
+	UIDir               string
+	DatabaseURI         string                // Main workflow persistence DB URI: empty / "memory" -> in-memory IDatabase; postgresql://... -> PostgresDatabase
+	InstanceDatabaseURI string                // Optional InstanceDatabase URI for workflow instances (falls back to main DB when empty)
+	TaskDatabaseURI     string                // Optional TaskDatabase URI for db.query tasks (falls back to main DB when empty)
+	DataCacheURI        string                // Optional TaskDataCache URI for cache.op tasks (redis://..., rediss://..., or "memory")
+	MessagingURI        string                // Optional TaskMessageBus URI for mq.publish tasks & DB change events (redis://..., rediss://..., or "memory")
+	InstanceDatabase    database.IDatabase    // Optional concrete InstanceDatabase injected programmatically
+	TaskDatabase        database.IDatabase    // Optional concrete TaskDatabase injected programmatically
+	TaskMessageBus      messaging.IMessageBus // Optional concrete TaskMessageBus injected programmatically
+	TaskDataCache       database.IDataCache   // Optional concrete TaskDataCache injected programmatically
+	ShardKey            string                // Optional tenant/shard key passed to workflow.WithShardKey
 	SeedData        bool                  // Seed starter workflows & templates if absent (default: true)
 	EnableScheduler bool                  // Enable built-in TIME trigger scheduler (default: true)
 	LogLevel        string                // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
@@ -38,8 +40,9 @@ func LoadServerConfigFromEnv() ServerConfig {
 	cfg := ServerConfig{
 		Port:            8080,
 		UIDir:           "examples/ui/dist/yaaf-wf-ui/browser",
-		DatabaseURI:     firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
-		TaskDatabaseURI: firstNonEmptyEnv("TASK_DATABASE_URI"),
+		DatabaseURI:         firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
+		InstanceDatabaseURI: firstNonEmptyEnv("INSTANCE_DATABASE_URI", "WF_INSTANCE_DATABASE_URI"),
+		TaskDatabaseURI:     firstNonEmptyEnv("TASK_DATABASE_URI"),
 		DataCacheURI:    firstNonEmptyEnv("TASK_DATACACHE_URI", "DATACACHE_URI", "WF_DATACACHE_URI"),
 		MessagingURI:    firstNonEmptyEnv("TASK_MESSAGING_URI", "MESSAGING_URI", "WF_MESSAGING_URI"),
 		ShardKey:        strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),

@@ -9,7 +9,6 @@ import (
 	"github.com/go-yaaf/yaaf-common/database"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -23,14 +22,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-
-	store, err := yaafdb.NewStore(db)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := store.InitDDL(); err != nil {
-		log.Fatal(err)
-	}
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister("math.double", workflow.TypedTask(func(_ context.Context, in NumberInput) (NumberInput, error) {
@@ -52,7 +43,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	if err != nil {
 		log.Fatal(err)
 	}

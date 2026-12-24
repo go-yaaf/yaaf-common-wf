@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -101,10 +100,6 @@ func TestEngineSchedulerCronTimezoneAndDisabled(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	st, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, st.InitDDL())
-
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister("echo-job", func(taskCtx context.Context, in json.RawMessage) (json.RawMessage, error) {
 		var payload map[string]any
@@ -131,7 +126,6 @@ func TestEngineSchedulerCronTimezoneAndDisabled(t *testing.T) {
 		Chain("start", "run", "end").
 		Build()
 	require.NoError(t, err)
-	require.NoError(t, st.SaveDefinition(ctx, enabledDef))
 
 	disabledDef, err := workflow.NewBuilder("wf-cron-disabled", "Disabled Schedule").
 		AddInitial("start", model.TriggerTypeCodes.TIME,
@@ -145,7 +139,6 @@ func TestEngineSchedulerCronTimezoneAndDisabled(t *testing.T) {
 		Chain("start", "run", "end").
 		Build()
 	require.NoError(t, err)
-	require.NoError(t, st.SaveDefinition(ctx, disabledDef))
 
 	loc, err := time.LoadLocation("Asia/Jerusalem")
 	require.NoError(t, err)
@@ -156,11 +149,13 @@ func TestEngineSchedulerCronTimezoneAndDisabled(t *testing.T) {
 
 	engine, err := workflow.NewEngine(
 		reg,
-		st,
+		workflow.WithDatabase(db),
 		workflow.WithSchedulerTick(50*time.Millisecond),
 		workflow.WithSchedulerClock(func() time.Time { return time.Unix(clockUnix.Load(), 0).UTC() }),
 	)
 	require.NoError(t, err)
+	require.NoError(t, engine.SaveDefinition(ctx, enabledDef))
+	require.NoError(t, engine.SaveDefinition(ctx, disabledDef))
 	require.NoError(t, engine.StartScheduler(ctx))
 	defer engine.StopScheduler()
 
@@ -196,10 +191,6 @@ func TestEngineSchedulerIntervalAndMultiReplicaDedup(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	st, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, st.InitDDL())
-
 	cache, err := database.NewInMemoryDataCache()
 	require.NoError(t, err)
 	defer func() { _ = cache.Close() }()
@@ -221,22 +212,21 @@ func TestEngineSchedulerIntervalAndMultiReplicaDedup(t *testing.T) {
 		Chain("start", "run", "end").
 		Build()
 	require.NoError(t, err)
-	require.NoError(t, st.SaveDefinition(ctx, def))
-
 	var clockUnix atomic.Int64
 	clockUnix.Store(time.Date(2026, time.December, 16, 12, 0, 0, 0, time.UTC).Unix())
 
 	eng1, err := workflow.NewEngine(
 		reg,
-		st,
+		workflow.WithDatabase(db),
 		workflow.WithDataCache(cache),
 		workflow.WithSchedulerTick(5*time.Second),
 		workflow.WithSchedulerClock(func() time.Time { return time.Unix(clockUnix.Load(), 0).UTC() }),
 	)
 	require.NoError(t, err)
+	require.NoError(t, eng1.SaveDefinition(ctx, def))
 	eng2, err := workflow.NewEngine(
 		reg,
-		st,
+		workflow.WithDatabase(db),
 		workflow.WithDataCache(cache),
 		workflow.WithSchedulerTick(5*time.Second),
 		workflow.WithSchedulerClock(func() time.Time { return time.Unix(clockUnix.Load(), 0).UTC() }),
@@ -254,12 +244,12 @@ func TestEngineSchedulerIntervalAndMultiReplicaDedup(t *testing.T) {
 	eng2.EvaluateSchedulesNow(ctx)
 
 	require.Eventually(t, func() bool {
-		list, _ := st.ListInstances(ctx, model.InstanceFilter{WorkflowId: "wf-int-dedup", Status: model.WorkflowStatusCodes.COMPLETED})
+		list, _ := eng1.ListInstances(ctx, model.InstanceFilter{WorkflowId: "wf-int-dedup", Status: model.WorkflowStatusCodes.COMPLETED})
 		return len(list) == 1
 	}, 2*time.Second, 20*time.Millisecond)
 
 	time.Sleep(50 * time.Millisecond)
-	list, err := st.ListInstances(ctx, model.InstanceFilter{WorkflowId: "wf-int-dedup"})
+	list, err := eng1.ListInstances(ctx, model.InstanceFilter{WorkflowId: "wf-int-dedup"})
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Equal(t, "TIME", list[0].Context["triggerType"])

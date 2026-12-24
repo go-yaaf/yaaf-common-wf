@@ -1,7 +1,9 @@
-package main
+package server
 
 import (
 	"context"
+	"io/fs"
+	"strings"
 
 	"github.com/go-yaaf/yaaf-common/entity"
 
@@ -11,10 +13,8 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
-// seedSampleWorkflows populates the in-memory database with ready-to-run sample workflows
-// built exclusively from predefined tasks.
-func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
-	// 1. Sequential JSON Map + Template Render pipeline
+// SeedSampleWorkflows populates starter sample workflows (idempotently) built from predefined tasks.
+func SeedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 	greetDef, err := workflow.NewBuilder("sample-greeting", "Sample Greeting Pipeline").
 		Version("1.0").
 		Description("Maps input fields and renders a greeting message using predefined MAP and Template tasks.").
@@ -44,7 +44,6 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 		}
 	}
 
-	// 2. Conditional + Fork/Join + JSON Map + Template Render pipeline
 	orderDef, err := workflow.NewBuilder("sample-order", "Sample Order Fulfillment").
 		Version("1.0").
 		Description("Routes orders conditionally, forks billing & logistics in parallel, joins results, and maps a summary.").
@@ -114,4 +113,60 @@ func seedSampleWorkflows(ctx context.Context, svc *WorkflowService) error {
 	}
 
 	return nil
+}
+
+// SeedTemplatesFromFS loads template JSON files matching pattern from fsys (e.g. "templates/*.json")
+// and persists any template IDs not yet present in the database.
+func SeedTemplatesFromFS(ctx context.Context, svc *WorkflowService, fsys fs.FS, pattern string) error {
+	if fsys == nil {
+		return nil
+	}
+	templates, err := workflow.LoadTemplatesFromFS(fsys, pattern)
+	if err != nil {
+		return err
+	}
+	for _, tmpl := range templates {
+		if _, err := svc.GetTemplate(ctx, tmpl.Id); err == nil {
+			continue
+		}
+		if _, err := svc.CreateTemplate(ctx, tmpl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadTemplateImageFromFS reads a template image matching id from dir inside fsys.
+func LoadTemplateImageFromFS(fsys fs.FS, dir, id string) ([]byte, string, bool) {
+	if fsys == nil {
+		return nil, "", false
+	}
+	cleanID := strings.TrimSpace(id)
+	if cleanID == "" || strings.ContainsAny(cleanID, `/\`) || strings.Contains(cleanID, "..") {
+		return nil, "", false
+	}
+	cleanDir := strings.Trim(strings.TrimSpace(dir), "/")
+	prefix := ""
+	if cleanDir != "" {
+		prefix = cleanDir + "/"
+	}
+
+	candidates := []struct {
+		ext         string
+		contentType string
+	}{
+		{".png", "image/png"},
+		{".svg", "image/svg+xml"},
+		{".jpg", "image/jpeg"},
+		{".jpeg", "image/jpeg"},
+		{".webp", "image/webp"},
+	}
+
+	for _, c := range candidates {
+		data, err := fs.ReadFile(fsys, prefix+cleanID+c.ext)
+		if err == nil && len(data) > 0 {
+			return data, c.contentType, true
+		}
+	}
+	return nil, "", false
 }

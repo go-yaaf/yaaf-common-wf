@@ -70,7 +70,7 @@ yaaf-common-wf/
    * **Read-Only Global Config (`WorkflowDefinition.Config` `[]entity.Tuple[string, string]`) & Step Config (`StepDefinition.Config` `entity.Json`)**: Defined in the workflow blueprint. Global config is an ordered list of string key-value tuples only read by steps via `config.XXX` placeholders/expressions or `workflow.GetWorkflowConfig` / `workflow.GetConfig*` (`GetConfig`, `GetConfigString`, `GetConfigInt`, `GetConfigFloat`, `GetConfigBool`, `ConfigFromContext`). **Step-level config overrides global config** for the same key.
    * **Shared Mutable Workflow Context (`WorkflowDefinition.Context` → `GlobalContext`, persisted on `WorkflowInstance.Context`)**: Seeded from `WorkflowDefinition.Context` at run start; thread-safe mutable key/value map shared across all steps (including parallel branches) where tasks can read, modify, or add attributes via `workflow.SetVar`, `GetVar*`, `DeleteVar`, declaratively via `workflow.WithSetContext(key, "$.path.in.output")`, or via `ctx.XXX` placeholders/expressions.
 5. **Entity Change Triggers (`ENTITY_CHANGE`)**:
-   * Inject the same `messaging.IMessageBus` passed to `postgresql.NewPostgresDatabaseWithMessageBus(uri, bus)` into `workflow.NewEngine(reg, store, workflow.WithMessageBus(bus))` and call `engine.StartTriggerListener(ctx)`.
+   * Inject the same `messaging.IMessageBus` passed to `postgresql.NewPostgresDatabaseWithMessageBus(uri, bus)` into `workflow.NewEngine(reg, workflow.WithDatabase(db), workflow.WithMessageBus(bus))` and call `engine.StartTriggerListener(ctx)`.
    * Subscribes to `ENTITY-{table}-{key}` notifications (`MsgOpCode`: `1`=AddEntity/`"create"`, `2`=UpdateEntity/`"update"`, `3`=DeleteEntity/`"delete"`, `MsgAddressee`: entity type name, `MsgSessionId`: entity ID, `MsgPayload`: entity JSON), evaluates `entityName`, `table`, `shardKey`, `events`, and `filter`, and starts matching workflows with `ctx.triggerAction`, `ctx.triggerEntity`, `ctx.triggerTable`, `ctx.triggerEntityId`, and `ctx.triggerShardKey` injected.
 6. **Time Triggers (`TIME` Built-In Scheduler)**:
    * Call `engine.StartScheduler(ctx)` (and `defer engine.StopScheduler()`) to evaluate `TIME`-triggered workflows in either `scheduleMode: "cron"` (5-field cron + `@daily`/`@hourly` descriptors + IANA `timezone`) or `scheduleMode: "interval"` (`intervalSec`), using `workflow.WithDataCache(cache)` for multi-replica slot deduplication (`SetRawNX`).
@@ -132,8 +132,8 @@ def, err := workflow.NewBuilder("order-flow", "Order Flow").
     Connect("fulfillment-join", "end").
     Build()
 
-// 4. Create engine and run synchronously or asynchronously
-engine, err := workflow.NewEngine(reg, wfStore)
+// 4. Create engine with main database (optional WithInstanceDatabase / WithTaskDatabase fall back to db)
+engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 inst, err := engine.Run(ctx, def, json.RawMessage(`{"orderId":"ORD-1","amount":99.5,"tier":"vip"}`))
 // Or async: id, err := engine.Start(ctx, def, input); engine.Cancel(id)
 ```

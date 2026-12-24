@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	messagingtask "github.com/go-yaaf/yaaf-common-wf/tasks/messaging"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
@@ -23,11 +22,8 @@ func newTestEngine(t *testing.T, reg *workflow.TaskRegistry, opts ...workflow.En
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	st, err := yaafdb.NewStore(db)
-	require.NoError(t, err)
-	require.NoError(t, st.InitDDL())
-
-	eng, err := workflow.NewEngine(reg, st, opts...)
+	allOpts := append([]workflow.EngineOption{workflow.WithDatabase(db)}, opts...)
+	eng, err := workflow.NewEngine(reg, allOpts...)
 	require.NoError(t, err)
 	return eng
 }

@@ -29,6 +29,7 @@ COPY model/ ./model/
 COPY workflow/ ./workflow/
 COPY store/ ./store/
 COPY tasks/ ./tasks/
+COPY server/ ./server/
 COPY examples/server/ ./examples/server/
 
 ARG TARGETOS=linux

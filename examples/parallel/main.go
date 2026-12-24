@@ -9,7 +9,6 @@ import (
 	"github.com/go-yaaf/yaaf-common/database"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
-	"github.com/go-yaaf/yaaf-common-wf/store/yaafdb"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -37,14 +36,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-
-	store, err := yaafdb.NewStore(db)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := store.InitDDL(); err != nil {
-		log.Fatal(err)
-	}
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister("order.validate", workflow.TypedTask(func(_ context.Context, in Order) (Order, error) {
@@ -97,7 +88,7 @@ func main() {
 	rawJSON, _ := workflow.ToJSON(def)
 	fmt.Printf("Workflow definition JSON:\n%s\n\n", string(rawJSON))
 
-	engine, err := workflow.NewEngine(reg, store)
+	engine, err := workflow.NewEngine(reg, workflow.WithDatabase(db))
 	if err != nil {
 		log.Fatal(err)
 	}
