@@ -43,13 +43,14 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 		_ = ws.Close(context.Background())
 	}
 
+	initCtx := context.Background()
 	var err error
 
 	// 1. Task message bus (optional)
 	if cfg.TaskMessageBus != nil {
 		ws.taskBus = cfg.TaskMessageBus
 	} else if strings.TrimSpace(cfg.MessagingURI) != "" {
-		ws.taskBus, err = InitMessageBus(cfg.MessagingURI)
+		ws.taskBus, err = InitMessageBus(initCtx, cfg.MessagingURI)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -75,7 +76,7 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 	if cfg.TaskDataCache != nil {
 		ws.taskCache = cfg.TaskDataCache
 	} else if strings.TrimSpace(cfg.DataCacheURI) != "" {
-		ws.taskCache, err = InitDataCache(cfg.DataCacheURI)
+		ws.taskCache, err = InitDataCache(initCtx, cfg.DataCacheURI)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -87,7 +88,7 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 	if cfg.InstanceDatabase != nil {
 		ws.instanceDB = cfg.InstanceDatabase
 	} else if strings.TrimSpace(cfg.InstanceDatabaseURI) != "" {
-		ws.instanceDB, err = InitDatabase(cfg.InstanceDatabaseURI, ws.bus)
+		ws.instanceDB, err = InitDatabase(initCtx, cfg.InstanceDatabaseURI, ws.bus)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -99,7 +100,7 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 	if cfg.TaskDatabase != nil {
 		ws.taskDB = cfg.TaskDatabase
 	} else if strings.TrimSpace(cfg.TaskDatabaseURI) != "" {
-		ws.taskDB, err = InitDatabase(cfg.TaskDatabaseURI, ws.taskBus)
+		ws.taskDB, err = InitDatabase(initCtx, cfg.TaskDatabaseURI, ws.taskBus)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -111,7 +112,7 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 	if cfg.Database != nil {
 		ws.db = cfg.Database
 	} else {
-		ws.db, err = InitDatabase(cfg.DatabaseURI, ws.bus)
+		ws.db, err = InitDatabase(initCtx, cfg.DatabaseURI, ws.bus)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -154,6 +155,9 @@ func NewWorkflowServer(cfg Config) (*WorkflowServer, error) {
 	}
 	if cfg.ShardKey != "" {
 		engineOpts = append(engineOpts, workflow.WithShardKey(cfg.ShardKey), workflow.WithTriggerShardKey(cfg.ShardKey))
+	}
+	if cfg.SecretResolver != nil {
+		engineOpts = append(engineOpts, workflow.WithSecretResolver(cfg.SecretResolver))
 	}
 
 	engine, err := workflow.NewEngine(reg, engineOpts...)

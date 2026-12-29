@@ -44,34 +44,21 @@ func (a *WorkflowTemplate) ToDefinition() *WorkflowDefinition {
 	if a == nil {
 		return nil
 	}
-	propsCopy := make(Json, len(a.Props))
-	for k, v := range a.Props {
-		propsCopy[k] = v
-	}
-	ctxCopy := make(Json, len(a.Context))
-	for k, v := range a.Context {
-		ctxCopy[k] = v
-	}
-	stepsCopy := make([]StepDefinition, len(a.Steps))
-	copy(stepsCopy, a.Steps)
-	transitionsCopy := make([]Transition, len(a.Transitions))
-	copy(transitionsCopy, a.Transitions)
-
 	return &WorkflowDefinition{
 		BaseEntityEx: BaseEntityEx{
 			Id:        a.Id,
 			CreatedOn: a.CreatedOn,
 			UpdatedOn: a.UpdatedOn,
-			Props:     propsCopy,
+			Props:     cloneJsonDeep(a.Props),
 		},
 		Name:        a.Name,
 		Version:     a.Version,
 		Description: a.Description,
 		StartStepId: a.StartStepId,
 		Config:      append([]Tuple[string, string](nil), a.Config...),
-		Context:     ctxCopy,
-		Steps:       stepsCopy,
-		Transitions: transitionsCopy,
+		Context:     cloneJsonDeep(a.Context),
+		Steps:       cloneStepDefinitions(a.Steps),
+		Transitions: append([]Transition(nil), a.Transitions...),
 	}
 }
 
@@ -88,25 +75,12 @@ func NewTemplateFromDefinition(def *WorkflowDefinition, category TemplateCategor
 	if updatedOn == 0 {
 		updatedOn = Now()
 	}
-	propsCopy := make(Json, len(def.Props))
-	for k, v := range def.Props {
-		propsCopy[k] = v
-	}
-	ctxCopy := make(Json, len(def.Context))
-	for k, v := range def.Context {
-		ctxCopy[k] = v
-	}
-	stepsCopy := make([]StepDefinition, len(def.Steps))
-	copy(stepsCopy, def.Steps)
-	transitionsCopy := make([]Transition, len(def.Transitions))
-	copy(transitionsCopy, def.Transitions)
-
 	return &WorkflowTemplate{
 		BaseEntityEx: BaseEntityEx{
 			Id:        def.Id,
 			CreatedOn: createdOn,
 			UpdatedOn: updatedOn,
-			Props:     propsCopy,
+			Props:     cloneJsonDeep(def.Props),
 		},
 		Name:        def.Name,
 		Version:     def.Version,
@@ -116,10 +90,72 @@ func NewTemplateFromDefinition(def *WorkflowDefinition, category TemplateCategor
 		SampleInput: sampleInput,
 		StartStepId: def.StartStepId,
 		Config:      append([]Tuple[string, string](nil), def.Config...),
-		Context:     ctxCopy,
-		Steps:       stepsCopy,
-		Transitions: transitionsCopy,
+		Context:     cloneJsonDeep(def.Context),
+		Steps:       cloneStepDefinitions(def.Steps),
+		Transitions: append([]Transition(nil), def.Transitions...),
 	}
+}
+
+func cloneStepDefinitions(src []StepDefinition) []StepDefinition {
+	if src == nil {
+		return nil
+	}
+	out := make([]StepDefinition, len(src))
+	for i, s := range src {
+		cp := s
+		cp.Config = cloneJsonDeep(s.Config)
+		cp.SetContext = cloneJsonDeep(s.SetContext)
+		if s.HttpConfig != nil {
+			hc := *s.HttpConfig
+			if s.HttpConfig.Headers != nil {
+				hc.Headers = make(map[string]string, len(s.HttpConfig.Headers))
+				for k, v := range s.HttpConfig.Headers {
+					hc.Headers[k] = v
+				}
+			}
+			cp.HttpConfig = &hc
+		}
+		if s.SmtpConfig != nil {
+			sc := *s.SmtpConfig
+			if s.SmtpConfig.To != nil {
+				sc.To = append([]string(nil), s.SmtpConfig.To...)
+			}
+			if s.SmtpConfig.Cc != nil {
+				sc.Cc = append([]string(nil), s.SmtpConfig.Cc...)
+			}
+			if s.SmtpConfig.Bcc != nil {
+				sc.Bcc = append([]string(nil), s.SmtpConfig.Bcc...)
+			}
+			cp.SmtpConfig = &sc
+		}
+		if s.MessagingConfig != nil {
+			mc := *s.MessagingConfig
+			if s.MessagingConfig.Headers != nil {
+				mc.Headers = make(map[string]string, len(s.MessagingConfig.Headers))
+				for k, v := range s.MessagingConfig.Headers {
+					mc.Headers[k] = v
+				}
+			}
+			cp.MessagingConfig = &mc
+		}
+		if s.DbConfig != nil {
+			dc := *s.DbConfig
+			if s.DbConfig.Params != nil {
+				dc.Params = append([]string(nil), s.DbConfig.Params...)
+			}
+			cp.DbConfig = &dc
+		}
+		if s.CacheConfig != nil {
+			cc := *s.CacheConfig
+			cp.CacheConfig = &cc
+		}
+		if s.AiConfig != nil {
+			ac := *s.AiConfig
+			cp.AiConfig = &ac
+		}
+		out[i] = cp
+	}
+	return out
 }
 
 // endregion

@@ -57,7 +57,11 @@ func NewApplicationWithConfig(cfg ServerConfig) (*Application, error) {
 		return nil, err
 	}
 
-	restSrv := wfserver.NewRestServer().
+	var restOpts []wfserver.RestServerOption
+	if len(cfg.CORSAllowedOrigins) > 0 {
+		restOpts = append(restOpts, wfserver.WithAllowedOrigins(cfg.CORSAllowedOrigins...))
+	}
+	restSrv := wfserver.NewRestServer(restOpts...).
 		AddRESTEndpoints(wfserver.NewHealthEndpoint()).
 		AddRESTEndpoints(wfserver.NewListOfWorkflowRestEndPoints(wfSrv.Service())...).
 		MountStaticUI(cfg.UIDir)

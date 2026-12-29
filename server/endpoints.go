@@ -2,12 +2,16 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-yaaf/yaaf-common-net/web"
 )
+
+const maxRequestBodyBytes int64 = 10 << 20 // 10 MiB
 
 // DefaultAPIBasePath is the default URL prefix for workflow REST endpoints.
 const DefaultAPIBasePath = "/api/v1"
@@ -87,8 +91,26 @@ func RegisterEndpoints(router gin.IRouter, endpoints ...web.RestEndpoint) {
 	}
 }
 
+func readLimitedBody(c *gin.Context) ([]byte, error) {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
+	return io.ReadAll(reader)
+}
+
+func decodeJSONBody(c *gin.Context, dst any) error {
+	reader := http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
+	return json.NewDecoder(reader).Decode(dst)
+}
+
+func bodyReadStatus(err error) int {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
+}
+
 func readRawJSONBody(c *gin.Context) (json.RawMessage, error) {
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := readLimitedBody(c)
 	if err != nil {
 		return nil, err
 	}

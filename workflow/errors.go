@@ -13,6 +13,8 @@ var (
 	ErrInstanceNotFound = errors.New("workflow instance not found")
 	// ErrDefinitionNotFound is returned when a workflow definition ID does not exist in the store.
 	ErrDefinitionNotFound = errors.New("workflow definition not found")
+	// ErrDefinitionAlreadyExists is returned when creating a workflow definition whose ID already exists.
+	ErrDefinitionAlreadyExists = errors.New("workflow definition already exists")
 	// ErrInstanceNotRunning is returned when attempting to cancel an instance that is not actively running.
 	ErrInstanceNotRunning = errors.New("workflow instance is not running")
 	// ErrNoDefinitionStore is returned when a definition store operation is called without a configured store.
@@ -21,6 +23,8 @@ var (
 	ErrInvalidTemplate = errors.New("invalid workflow template")
 	// ErrTemplateNotFound is returned when a workflow template ID does not exist in the store.
 	ErrTemplateNotFound = errors.New("workflow template not found")
+	// ErrTemplateAlreadyExists is returned when creating a workflow template whose ID already exists.
+	ErrTemplateAlreadyExists = errors.New("workflow template already exists")
 	// ErrNoTemplateStore is returned when a template store operation is called without a configured store.
 	ErrNoTemplateStore = errors.New("template store is not configured")
 	// ErrDebugSessionNotFound is returned when a debug session ID does not exist.

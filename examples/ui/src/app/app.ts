@@ -851,8 +851,6 @@ export class App implements OnInit {
 
   protected defaultDbConfig(): DbTaskConfig {
     return {
-      driver: 'yaaf',
-      dsn: '',
       operation: 'QUERY',
       query: '',
       params: [],

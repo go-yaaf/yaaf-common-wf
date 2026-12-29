@@ -3,11 +3,11 @@ package model
 // region Database Task Configuration ----------------------------------------------------------------------------------
 
 // DbTaskConfig model represents the typed configuration for a SQL / database task step.
+// All database operations execute strictly against the host-injected database.IDatabase
+// configured via workflow.WithTaskDatabase (or the main database from workflow.WithDatabase).
 // All string fields and parameter expressions support runtime {{...}} placeholders.
 // @Data
 type DbTaskConfig struct {
-	Driver      string   `json:"driver,omitempty"`      // Driver: "yaaf" (injected IDatabase/default SQLite), "postgres", or "sqlite"
-	DSN         string   `json:"dsn,omitempty"`         // Optional database connection string / DSN (e.g. "{{config.dbUrl}}")
 	Operation   string   `json:"operation,omitempty"`   // "QUERY" (SELECT returning rows) or "EXEC" (INSERT/UPDATE/DELETE/DDL); default: "QUERY"
 	Query       string   `json:"query"`                 // Parameterized SQL statement ($1/$2 or ? placeholders)
 	Params      []string `json:"params,omitempty"`      // Positional SQL arguments resolved at runtime (e.g. "{{step.orderId}}")

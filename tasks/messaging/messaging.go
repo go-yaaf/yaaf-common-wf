@@ -115,11 +115,11 @@ func New(bus messaging.IMessageBus) workflow.TaskFunc {
 		}
 
 		if pattern == PatternPush {
-			if err := targetBus.Push(msg); err != nil {
+			if err := targetBus.Push(ctx, msg); err != nil {
 				return nil, fmt.Errorf("messaging task: push to %q: %w", topic, err)
 			}
 		} else {
-			if err := targetBus.Publish(msg); err != nil {
+			if err := targetBus.Publish(ctx, msg); err != nil {
 				return nil, fmt.Errorf("messaging task: publish to %q: %w", topic, err)
 			}
 		}
@@ -142,22 +142,28 @@ func New(bus messaging.IMessageBus) workflow.TaskFunc {
 	}
 }
 
+var nullJSON = []byte("null")
+
 func resolvePayloadValue(ctx context.Context, input json.RawMessage, rawTemplate string) any {
 	resolved := workflow.ResolvePlaceholders(ctx, input, rawTemplate)
 	trimmed := strings.TrimSpace(resolved)
-	if trimmed == "" {
-		trimmed = strings.TrimSpace(string(bytes.TrimSpace(input)))
+	var raw []byte
+	if trimmed != "" {
+		raw = []byte(trimmed)
+	} else {
+		raw = bytes.TrimSpace(input)
 	}
-	if trimmed == "" || trimmed == "null" {
+	if len(raw) == 0 || bytes.Equal(raw, nullJSON) {
 		return map[string]any{}
 	}
-	if json.Valid([]byte(trimmed)) {
-		var parsed any
-		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
-			return parsed
-		}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err == nil {
+		return parsed
 	}
-	return resolved
+	if trimmed != "" {
+		return resolved
+	}
+	return string(raw)
 }
 
 func resolveMessagingConfig(ctx context.Context) (model.MessagingTaskConfig, error) {

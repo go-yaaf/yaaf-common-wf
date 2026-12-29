@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,8 +17,8 @@ type ConditionFunc func(ctx context.Context, input json.RawMessage) (bool, error
 func TypedCondition[In any](fn func(ctx context.Context, in In) (bool, error)) ConditionFunc {
 	return func(ctx context.Context, raw json.RawMessage) (bool, error) {
 		var in In
-		if len(raw) > 0 && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &in); err != nil {
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
+			if err := json.Unmarshal(trimmed, &in); err != nil {
 				return false, fmt.Errorf("unmarshal condition input: %w", err)
 			}
 		}
@@ -122,11 +123,23 @@ func hasVarPrefix(expr string) bool {
 func resolveOperandValue(ctx context.Context, data any, rawPath string) (any, bool) {
 	switch {
 	case strings.HasPrefix(rawPath, "ctx."):
-		return lookupMapOrPath(map[string]any(GlobalContextFrom(ctx).Snapshot()), rawPath[4:])
+		key := rawPath[4:]
+		if !strings.ContainsRune(key, '.') {
+			return GlobalContextFrom(ctx).Get(key)
+		}
+		return lookupMapOrPath(map[string]any(GlobalContextFrom(ctx).Snapshot()), key)
 	case strings.HasPrefix(rawPath, "config."):
-		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), rawPath[7:])
+		key := rawPath[7:]
+		if !strings.ContainsRune(key, '.') {
+			return GetConfig(ctx, key)
+		}
+		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), key)
 	case strings.HasPrefix(rawPath, "cfg."):
-		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), rawPath[4:])
+		key := rawPath[4:]
+		if !strings.ContainsRune(key, '.') {
+			return GetConfig(ctx, key)
+		}
+		return lookupMapOrPath(map[string]any(ConfigFromContext(ctx)), key)
 	case strings.HasPrefix(rawPath, "step."):
 		return lookupPath(data, rawPath[5:])
 	case strings.HasPrefix(rawPath, "input."):
@@ -140,7 +153,8 @@ func resolveOperandValue(ctx context.Context, data any, rawPath string) (any, bo
 
 func lookupPath(data any, path string) (any, bool) {
 	cur := data
-	for _, part := range strings.Split(path, ".") {
+	for {
+		part, rest, hasDot := strings.Cut(path, ".")
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -150,8 +164,11 @@ func lookupPath(data any, path string) (any, bool) {
 			return nil, false
 		}
 		cur = v
+		if !hasDot {
+			return cur, true
+		}
+		path = rest
 	}
-	return cur, true
 }
 
 func parseLiteral(raw string) (any, error) {

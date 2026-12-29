@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,12 +29,14 @@ func StepFromContext(ctx context.Context) (model.StepDefinition, bool) {
 var (
 	placeholderRegex           = regexp.MustCompile(`\{\{\s*([^{}\s]+)\s*\}\}`)
 	standalonePlaceholderRegex = regexp.MustCompile(`^\{\{\s*([^{}\s]+)\s*\}\}$`)
+	nullJSON                   = []byte("null")
 )
 
 // ResolvePlaceholders replaces {{...}} placeholders in text at runtime using variables from:
 //   - Step context (step JSON input):  {{step.path}}, {{input.path}}, {{$.path}}
 //   - Shared runtime workflow Context: {{ctx.path}}
 //   - Read-only Config parameters:     {{config.path}} (alias: {{cfg.path}})
+//   - Runtime Secrets:                 {{secret.name}} (requires WithSecretResolver)
 //   - Bare key {{path}}:               searches step input -> shared Context -> static Config
 //
 // Unresolved placeholders are left unchanged so missing variables remain visible.
@@ -43,29 +46,55 @@ func ResolvePlaceholders(ctx context.Context, input json.RawMessage, text string
 		return text
 	}
 
+	getInput, getGlobalCtx, getStaticCfg, getSecret := makePlaceholderResolvers(ctx, input)
+	return resolvePlaceholdersWith(text, getInput, getGlobalCtx, getStaticCfg, getSecret)
+}
+
+func makePlaceholderResolvers(ctx context.Context, input json.RawMessage) (func() any, func() map[string]any, func() map[string]any, func(string) (string, bool)) {
 	var (
 		parsedInput any
 		inputReady  bool
+		globalCtx   map[string]any
+		globalReady bool
+		staticCfg   map[string]any
+		staticReady bool
 	)
 	getInput := func() any {
 		if !inputReady {
 			inputReady = true
-			if len(input) > 0 && strings.TrimSpace(string(input)) != "null" {
-				_ = json.Unmarshal(input, &parsedInput)
+			if trimmed := bytes.TrimSpace(input); len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
+				_ = json.Unmarshal(trimmed, &parsedInput)
 			}
 		}
 		return parsedInput
 	}
+	getGlobalCtx := func() map[string]any {
+		if !globalReady {
+			globalReady = true
+			globalCtx = map[string]any(GlobalContextFrom(ctx).Snapshot())
+		}
+		return globalCtx
+	}
+	getStaticCfg := func() map[string]any {
+		if !staticReady {
+			staticReady = true
+			staticCfg = map[string]any(ConfigFromContext(ctx))
+		}
+		return staticCfg
+	}
+	getSecret := func(name string) (string, bool) {
+		return GetSecret(ctx, name)
+	}
+	return getInput, getGlobalCtx, getStaticCfg, getSecret
+}
 
-	globalCtx := map[string]any(GlobalContextFrom(ctx).Snapshot())
-	staticCfg := map[string]any(ConfigFromContext(ctx))
-
+func resolvePlaceholdersWith(text string, getInput func() any, getGlobalCtx, getStaticCfg func() map[string]any, getSecret func(string) (string, bool)) string {
 	return placeholderRegex.ReplaceAllStringFunc(text, func(match string) string {
-		sub := placeholderRegex.FindStringSubmatch(match)
-		if len(sub) < 2 {
+		expr := strings.TrimSpace(match[2 : len(match)-2])
+		if expr == "" {
 			return match
 		}
-		val, found := lookupPlaceholder(sub[1], getInput, globalCtx, staticCfg)
+		val, found := lookupPlaceholder(expr, getInput, getGlobalCtx, getStaticCfg, getSecret)
 		if !found {
 			return match
 		}
@@ -81,22 +110,7 @@ func ResolvePlaceholders(ctx context.Context, input json.RawMessage, text string
 // and resolves, its native typed Go value (number, bool, slice, map, string, nil) is returned
 // directly without stringification.
 func ResolveValuePlaceholders(ctx context.Context, input json.RawMessage, val any) any {
-	var (
-		parsedInput any
-		inputReady  bool
-	)
-	getInput := func() any {
-		if !inputReady {
-			inputReady = true
-			if len(input) > 0 && strings.TrimSpace(string(input)) != "null" {
-				_ = json.Unmarshal(input, &parsedInput)
-			}
-		}
-		return parsedInput
-	}
-
-	globalCtx := map[string]any(GlobalContextFrom(ctx).Snapshot())
-	staticCfg := map[string]any(ConfigFromContext(ctx))
+	getInput, getGlobalCtx, getStaticCfg, getSecret := makePlaceholderResolvers(ctx, input)
 
 	var resolve func(cur any) any
 	resolve = func(cur any) any {
@@ -104,13 +118,13 @@ func ResolveValuePlaceholders(ctx context.Context, input json.RawMessage, val an
 		case string:
 			trimmed := strings.TrimSpace(v)
 			if sub := standalonePlaceholderRegex.FindStringSubmatch(trimmed); len(sub) >= 2 {
-				if resolved, found := lookupPlaceholder(sub[1], getInput, globalCtx, staticCfg); found {
+				if resolved, found := lookupPlaceholder(sub[1], getInput, getGlobalCtx, getStaticCfg, getSecret); found {
 					return resolved
 				}
 				return v
 			}
 			if strings.Contains(v, "{{") {
-				return ResolvePlaceholders(ctx, input, v)
+				return resolvePlaceholdersWith(v, getInput, getGlobalCtx, getStaticCfg, getSecret)
 			}
 			return v
 		case entity.Json:
@@ -139,14 +153,19 @@ func ResolveValuePlaceholders(ctx context.Context, input json.RawMessage, val an
 	return resolve(val)
 }
 
-func lookupPlaceholder(expr string, getInput func() any, globalCtx, staticCfg map[string]any) (any, bool) {
+func lookupPlaceholder(expr string, getInput func() any, getGlobalCtx, getStaticCfg func() map[string]any, getSecret func(string) (string, bool)) (any, bool) {
 	switch {
+	case strings.HasPrefix(expr, "secret."):
+		if getSecret == nil {
+			return nil, false
+		}
+		return getSecret(expr[7:])
 	case strings.HasPrefix(expr, "ctx."):
-		return lookupMapOrPath(globalCtx, expr[4:])
+		return lookupMapOrPath(getGlobalCtx(), expr[4:])
 	case strings.HasPrefix(expr, "config."):
-		return lookupMapOrPath(staticCfg, expr[7:])
+		return lookupMapOrPath(getStaticCfg(), expr[7:])
 	case strings.HasPrefix(expr, "cfg."):
-		return lookupMapOrPath(staticCfg, expr[4:])
+		return lookupMapOrPath(getStaticCfg(), expr[4:])
 	case strings.HasPrefix(expr, "step."):
 		return lookupPath(getInput(), expr[5:])
 	case strings.HasPrefix(expr, "input."):
@@ -157,10 +176,10 @@ func lookupPlaceholder(expr string, getInput func() any, globalCtx, staticCfg ma
 		if v, ok := lookupPath(getInput(), expr); ok {
 			return v, true
 		}
-		if v, ok := lookupMapOrPath(globalCtx, expr); ok {
+		if v, ok := lookupMapOrPath(getGlobalCtx(), expr); ok {
 			return v, true
 		}
-		if v, ok := lookupMapOrPath(staticCfg, expr); ok {
+		if v, ok := lookupMapOrPath(getStaticCfg(), expr); ok {
 			return v, true
 		}
 		return nil, false

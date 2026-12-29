@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	htmltmpl "html/template"
 	"regexp"
+	"strconv"
 	"strings"
 	texttmpl "text/template"
 
@@ -29,7 +29,10 @@ const (
 
 const defaultOutputField = "rendered"
 
-var varPlaceholderRegex = regexp.MustCompile(`\{\{\s*((?:ctx|config|cfg|step|input)\.[^{}\s]+)\s*\}\}`)
+var (
+	varPlaceholderRegex = regexp.MustCompile(`\{\{\s*((?:ctx|config|cfg|step|input)\.[^{}\s]+)\s*\}\}`)
+	nullJSON            = []byte("null")
+)
 
 // TemplateData is the root data object exposed to Go templates.
 type TemplateData struct {
@@ -51,13 +54,20 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 		format = "text"
 	}
 
-	// Pre-resolve explicit {{ctx.XXX}}, {{config.XXX}}, {{step.XXX}}, {{input.XXX}} placeholders
-	// while keeping Go template directives like {{.Input.x}}, {{.Context.x}}, {{.Config.x}} intact.
-	tmplStr = resolveExplicitPlaceholders(ctx, input, tmplStr, format == "html")
+	// Bind explicit {{ctx.XXX}}, {{config.XXX}}, {{step.XXX}}, {{input.XXX}} placeholders
+	// as safe template function calls so resolved values are never parsed as template directives
+	// and html/template applies context-aware escaping automatically.
+	tmplStr, phValues := bindExplicitPlaceholders(ctx, input, tmplStr)
+	funcs := func(i int) string {
+		if i >= 0 && i < len(phValues) {
+			return phValues[i]
+		}
+		return ""
+	}
 
 	var parsedInput any
-	if len(input) > 0 && strings.TrimSpace(string(input)) != "null" {
-		if err := json.Unmarshal(input, &parsedInput); err != nil {
+	if trimmedIn := bytes.TrimSpace(input); len(trimmedIn) > 0 && !bytes.Equal(trimmedIn, nullJSON) {
+		if err := json.Unmarshal(trimmedIn, &parsedInput); err != nil {
 			return nil, fmt.Errorf("template task: unmarshal input: %w", err)
 		}
 	}
@@ -71,7 +81,7 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 	var buf bytes.Buffer
 	switch format {
 	case "text":
-		t, err := texttmpl.New("step").Option("missingkey=zero").Parse(tmplStr)
+		t, err := texttmpl.New("step").Funcs(texttmpl.FuncMap{"__wf_ph": funcs}).Option("missingkey=zero").Parse(tmplStr)
 		if err != nil {
 			return nil, fmt.Errorf("template task: parse text template: %w", err)
 		}
@@ -79,7 +89,7 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 			return nil, fmt.Errorf("template task: execute text template: %w", err)
 		}
 	case "html":
-		t, err := htmltmpl.New("step").Option("missingkey=zero").Parse(tmplStr)
+		t, err := htmltmpl.New("step").Funcs(htmltmpl.FuncMap{"__wf_ph": funcs}).Option("missingkey=zero").Parse(tmplStr)
 		if err != nil {
 			return nil, fmt.Errorf("template task: parse html template: %w", err)
 		}
@@ -110,18 +120,19 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 	return json.Marshal(map[string]string{field: rendered})
 }
 
-func resolveExplicitPlaceholders(ctx context.Context, input json.RawMessage, tmplStr string, escapeHTML bool) string {
+func bindExplicitPlaceholders(ctx context.Context, input json.RawMessage, tmplStr string) (string, []string) {
 	if !strings.Contains(tmplStr, "{{") {
-		return tmplStr
+		return tmplStr, nil
 	}
-	return varPlaceholderRegex.ReplaceAllStringFunc(tmplStr, func(match string) string {
+	var values []string
+	rewritten := varPlaceholderRegex.ReplaceAllStringFunc(tmplStr, func(match string) string {
 		resolved := workflow.ResolvePlaceholders(ctx, input, match)
 		if resolved == match {
-			return ""
+			resolved = ""
 		}
-		if escapeHTML {
-			return html.EscapeString(resolved)
-		}
-		return resolved
+		idx := len(values)
+		values = append(values, resolved)
+		return "{{__wf_ph " + strconv.Itoa(idx) + "}}"
 	})
+	return rewritten, values
 }

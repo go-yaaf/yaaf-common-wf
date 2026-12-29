@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-yaaf/yaaf-common-postgresql/postgresql"
 	facilities "github.com/go-yaaf/yaaf-common-redis/redis"
@@ -58,12 +60,25 @@ type Config struct {
 
 	// Optional hook to register additional host-specific tasks or conditions before seeding/starting.
 	ExtraTasks func(reg *workflow.TaskRegistry) error
+
+	// Optional secret resolver used for {{secret.XXX}} placeholders during workflow execution.
+	SecretResolver workflow.SecretResolver
+}
+
+func ensureInitTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, 30*time.Second)
 }
 
 // InitDatabase opens an in-memory or PostgreSQL database.IDatabase for the given URI.
 // When bus is non-nil and URI is PostgreSQL, NewPostgresDatabaseWithMessageBus is used so entity
 // mutations emit ENTITY-{table}-{key} events for ENTITY_CHANGE triggers.
-func InitDatabase(uri string, bus messaging.IMessageBus) (database.IDatabase, error) {
+func InitDatabase(ctx context.Context, uri string, bus messaging.IMessageBus) (database.IDatabase, error) {
 	trimmed := strings.TrimSpace(uri)
 	lower := strings.ToLower(trimmed)
 
@@ -73,19 +88,21 @@ func InitDatabase(uri string, bus messaging.IMessageBus) (database.IDatabase, er
 		return database.NewInMemoryDatabase()
 	case strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://"):
 		logger.Info("Connecting to PostgreSQL workflow database: %s", RedactURI(trimmed))
+		initCtx, cancel := ensureInitTimeout(ctx)
+		defer cancel()
 		var (
 			db  database.IDatabase
 			err error
 		)
 		if bus != nil {
-			db, err = postgresql.NewPostgresDatabaseWithMessageBus(trimmed, bus)
+			db, err = postgresql.NewPostgresDatabaseWithMessageBus(initCtx, trimmed, bus)
 		} else {
-			db, err = postgresql.NewPostgresDatabase(trimmed)
+			db, err = postgresql.NewPostgresDatabase(initCtx, trimmed)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("connect postgresql database: %w", err)
 		}
-		if err := db.Ping(5, 2); err != nil {
+		if err := db.Ping(initCtx, 5, 2); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("ping postgresql database: %w", err)
 		}
@@ -96,7 +113,7 @@ func InitDatabase(uri string, bus messaging.IMessageBus) (database.IDatabase, er
 }
 
 // InitDataCache opens an in-memory or Redis database.IDataCache for the given URI.
-func InitDataCache(uri string) (database.IDataCache, error) {
+func InitDataCache(ctx context.Context, uri string) (database.IDataCache, error) {
 	trimmed := strings.TrimSpace(uri)
 	lower := strings.ToLower(trimmed)
 	if lower == "memory" || lower == "inmemory" {
@@ -111,7 +128,9 @@ func InitDataCache(uri string) (database.IDataCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect redis data cache: %w", err)
 	}
-	if err := cache.Ping(5, 2); err != nil {
+	initCtx, cancel := ensureInitTimeout(ctx)
+	defer cancel()
+	if err := cache.Ping(initCtx, 5, 2); err != nil {
 		_ = cache.Close()
 		return nil, fmt.Errorf("ping redis data cache: %w", err)
 	}
@@ -119,7 +138,7 @@ func InitDataCache(uri string) (database.IDataCache, error) {
 }
 
 // InitMessageBus opens an in-memory or Redis messaging.IMessageBus for the given URI.
-func InitMessageBus(uri string) (messaging.IMessageBus, error) {
+func InitMessageBus(ctx context.Context, uri string) (messaging.IMessageBus, error) {
 	trimmed := strings.TrimSpace(uri)
 	lower := strings.ToLower(trimmed)
 	if lower == "memory" || lower == "inmemory" {
@@ -134,7 +153,9 @@ func InitMessageBus(uri string) (messaging.IMessageBus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connect redis message bus: %w", err)
 	}
-	if err := bus.Ping(5, 2); err != nil {
+	initCtx, cancel := ensureInitTimeout(ctx)
+	defer cancel()
+	if err := bus.Ping(initCtx, 5, 2); err != nil {
 		_ = bus.Close()
 		return nil, fmt.Errorf("ping redis message bus: %w", err)
 	}

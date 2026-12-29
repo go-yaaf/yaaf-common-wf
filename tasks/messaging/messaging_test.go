@@ -34,12 +34,12 @@ func TestMessagingPublishAndPush(t *testing.T) {
 	defer func() { _ = bus.Close() }()
 
 	received := make(chan messaging.IMessage, 1)
-	subID, err := bus.Subscribe("sub-orders", messaging.NewEntityMessage, func(msg messaging.IMessage) bool {
+	subID, err := bus.Subscribe(context.Background(), "sub-orders", messaging.NewEntityMessage, func(msg messaging.IMessage) bool {
 		received <- msg
 		return true
 	}, "orders.created")
 	require.NoError(t, err)
-	defer bus.Unsubscribe(subID)
+	defer bus.Unsubscribe(context.Background(), subID)
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister(messagingtask.TaskName, messagingtask.Task)
@@ -85,7 +85,7 @@ func TestMessagingPublishAndPush(t *testing.T) {
 		t.Fatal("timed out waiting for published message")
 	}
 
-	popped, err := bus.Pop(messaging.NewMessage[any], 500*time.Millisecond, "jobs.email")
+	popped, err := bus.Pop(context.Background(), messaging.NewMessage[any], 500*time.Millisecond, "jobs.email")
 	require.NoError(t, err)
 	assert.Equal(t, "jobs.email", popped.Topic())
 }

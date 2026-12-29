@@ -13,6 +13,7 @@ import (
 	"github.com/go-yaaf/yaaf-common/entity"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -40,14 +41,16 @@ type Response struct {
 	Body       json.RawMessage   `json:"body,omitempty"`
 }
 
-// Task executes an HTTP/REST request using a default http.Client.
+var nullJSON = []byte("null")
+
+// Task executes an HTTP/REST request using an SSRF-hardened http.Client.
 var Task workflow.TaskFunc = New(nil)
 
 // New creates an HTTP TaskFunc backed by the provided *http.Client.
-// If client is nil, a default client with a 30-second timeout is used.
+// If client is nil, an SSRF-hardened client with a 30-second timeout is used.
 func New(client *http.Client) workflow.TaskFunc {
 	if client == nil {
-		client = &http.Client{Timeout: defaultHTTPTimeout}
+		client = netguard.NewSafeClientFromEnv(defaultHTTPTimeout)
 	}
 
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
@@ -79,7 +82,7 @@ func New(client *http.Client) workflow.TaskFunc {
 			bodyReader = strings.NewReader(resolvedBody)
 			isJSONBody = json.Valid([]byte(resolvedBody))
 		} else if (verb == model.HttpVerbs.POST || verb == model.HttpVerbs.PUT) &&
-			len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+			len(input) > 0 && !bytes.Equal(bytes.TrimSpace(input), nullJSON) {
 			bodyReader = bytes.NewReader(input)
 			isJSONBody = true
 		}
@@ -113,7 +116,7 @@ func New(client *http.Client) workflow.TaskFunc {
 		}
 		defer func() { _ = resp.Body.Close() }()
 
-		rawBody, err := io.ReadAll(resp.Body)
+		rawBody, err := netguard.ReadBodyLimited(resp.Body, netguard.DefaultMaxResponseBytes)
 		if err != nil {
 			return nil, fmt.Errorf("http task: read response body: %w", err)
 		}
@@ -193,21 +196,25 @@ func resolveLegacyHeaders(ctx context.Context) (map[string]string, error) {
 	if !exists || raw == nil {
 		return nil, nil
 	}
-	out := make(map[string]string)
+	var out map[string]string
 	switch h := raw.(type) {
 	case map[string]string:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			out[k] = v
 		}
 	case entity.Json:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			out[k] = fmt.Sprint(v)
 		}
 	case map[string]any:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			out[k] = fmt.Sprint(v)
 		}
 	case []string:
+		out = make(map[string]string, len(h))
 		for _, line := range h {
 			k, v, ok := strings.Cut(line, ":")
 			if !ok {
@@ -216,6 +223,7 @@ func resolveLegacyHeaders(ctx context.Context) (map[string]string, error) {
 			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	case []any:
+		out = make(map[string]string, len(h))
 		for _, item := range h {
 			line := fmt.Sprint(item)
 			k, v, ok := strings.Cut(line, ":")

@@ -80,7 +80,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 
 		switch op {
 		case "GET":
-			exists, err := targetCache.Exists(key)
+			exists, err := targetCache.Exists(ctx, key)
 			if err != nil {
 				return nil, fmt.Errorf("cache task: exists %q: %w", key, err)
 			}
@@ -91,7 +91,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 				resp.Found = false
 				break
 			}
-			raw, err := targetCache.GetRaw(key)
+			raw, err := targetCache.GetRaw(ctx, key)
 			if err != nil {
 				if cfg.FailOnMiss {
 					return nil, fmt.Errorf("cache task: get %q: %w", key, err)
@@ -104,7 +104,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 
 		case "SET":
 			rawVal := resolveCacheWriteBytes(ctx, input, cfg.Value)
-			if err := targetCache.SetRaw(key, rawVal, ttlArgs...); err != nil {
+			if err := targetCache.SetRaw(ctx, key, rawVal, ttlArgs...); err != nil {
 				return nil, fmt.Errorf("cache task: set %q: %w", key, err)
 			}
 			resp.Stored = true
@@ -112,7 +112,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 
 		case "SETNX":
 			rawVal := resolveCacheWriteBytes(ctx, input, cfg.Value)
-			stored, err := targetCache.SetRawNX(key, rawVal, ttlArgs...)
+			stored, err := targetCache.SetRawNX(ctx, key, rawVal, ttlArgs...)
 			if err != nil {
 				return nil, fmt.Errorf("cache task: setnx %q: %w", key, err)
 			}
@@ -122,14 +122,14 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 			}
 
 		case "DELETE", "DEL":
-			if err := targetCache.Del(key); err != nil {
+			if err := targetCache.Del(ctx, key); err != nil {
 				return nil, fmt.Errorf("cache task: delete %q: %w", key, err)
 			}
 			resp.Operation = "DELETE"
 			resp.Deleted = true
 
 		case "EXISTS":
-			exists, err := targetCache.Exists(key)
+			exists, err := targetCache.Exists(ctx, key)
 			if err != nil {
 				return nil, fmt.Errorf("cache task: exists %q: %w", key, err)
 			}
@@ -139,7 +139,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 			if field == "" {
 				return nil, fmt.Errorf("cache task: HGET requires hash field")
 			}
-			exists, err := targetCache.HExists(key, field)
+			exists, err := targetCache.HExists(ctx, key, field)
 			if err != nil {
 				return nil, fmt.Errorf("cache task: hexists %q/%q: %w", key, field, err)
 			}
@@ -150,7 +150,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 				resp.Found = false
 				break
 			}
-			raw, err := targetCache.HGetRaw(key, field)
+			raw, err := targetCache.HGetRaw(ctx, key, field)
 			if err != nil {
 				if cfg.FailOnMiss {
 					return nil, fmt.Errorf("cache task: hget %q/%q: %w", key, field, err)
@@ -166,7 +166,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 				return nil, fmt.Errorf("cache task: HSET requires hash field")
 			}
 			rawVal := resolveCacheWriteBytes(ctx, input, cfg.Value)
-			if err := targetCache.HSetRaw(key, field, rawVal); err != nil {
+			if err := targetCache.HSetRaw(ctx, key, field, rawVal); err != nil {
 				return nil, fmt.Errorf("cache task: hset %q/%q: %w", key, field, err)
 			}
 			resp.Stored = true
@@ -176,7 +176,7 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 			if field == "" {
 				return nil, fmt.Errorf("cache task: HDEL requires hash field")
 			}
-			if err := targetCache.HDel(key, field); err != nil {
+			if err := targetCache.HDel(ctx, key, field); err != nil {
 				return nil, fmt.Errorf("cache task: hdel %q/%q: %w", key, field, err)
 			}
 			resp.Deleted = true
@@ -193,13 +193,15 @@ func New(cache database.IDataCache) workflow.TaskFunc {
 	}
 }
 
+var nullJSON = []byte("null")
+
 func resolveCacheWriteBytes(ctx context.Context, input json.RawMessage, rawTemplate string) []byte {
 	resolved := workflow.ResolvePlaceholders(ctx, input, rawTemplate)
 	if strings.TrimSpace(resolved) != "" {
 		return []byte(resolved)
 	}
 	trimmedIn := bytes.TrimSpace(input)
-	if len(trimmedIn) > 0 && string(trimmedIn) != "null" {
+	if len(trimmedIn) > 0 && !bytes.Equal(trimmedIn, nullJSON) {
 		return trimmedIn
 	}
 	return []byte("{}")
@@ -210,11 +212,9 @@ func decodeRawCacheValue(raw []byte) any {
 	if len(trimmed) == 0 {
 		return nil
 	}
-	if json.Valid(trimmed) {
-		var parsed any
-		if err := json.Unmarshal(trimmed, &parsed); err == nil {
-			return parsed
-		}
+	var parsed any
+	if err := json.Unmarshal(trimmed, &parsed); err == nil {
+		return parsed
 	}
 	return string(raw)
 }

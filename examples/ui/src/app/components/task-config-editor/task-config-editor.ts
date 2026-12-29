@@ -23,7 +23,6 @@ import {
   AiTaskConfig,
   CacheOperation,
   CacheTaskConfig,
-  DbDriver,
   DbOperation,
   DbTaskConfig,
   MessagingPattern,
@@ -71,12 +70,6 @@ export class TaskConfigEditorComponent {
   protected readonly dbOperationOptions: { label: string; value: DbOperation }[] = [
     { label: 'QUERY', value: 'QUERY' },
     { label: 'EXEC', value: 'EXEC' },
-  ];
-
-  protected readonly dbDriverOptions: { label: string; value: DbDriver }[] = [
-    { label: 'Default / Injected (yaaf)', value: 'yaaf' },
-    { label: 'PostgreSQL (pgx)', value: 'postgres' },
-    { label: 'SQLite', value: 'sqlite' },
   ];
 
   protected readonly cacheOperationOptions: { label: string; value: CacheOperation }[] = [
@@ -191,7 +184,6 @@ export class TaskConfigEditorComponent {
 
   protected updateDbConfig(patch: Partial<DbTaskConfig>): void {
     const cur: DbTaskConfig = this.step().dbConfig ?? {
-      driver: 'yaaf',
       operation: 'QUERY',
       query: '',
       params: [],

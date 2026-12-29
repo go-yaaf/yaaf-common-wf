@@ -8,13 +8,88 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
+
+// Security environment variable opt-ins for the SMTP task.
+const (
+	EnvAllowInsecureTLS     = "SMTP_ALLOW_INSECURE_TLS"     // Set to "true"/"1" to permit insecureSkipVerify in workflow configs
+	EnvAllowPrivateNetworks = "SMTP_ALLOW_PRIVATE_NETWORKS" // Set to "true"/"1" to permit RFC1918/loopback SMTP relays
+	EnvAllowedSMTPHosts     = "ALLOWED_SMTP_HOSTS"          // Optional comma-separated SMTP host allowlist
+)
+
+// Option configures security policies for an SMTP task created via NewWithOptions.
+type Option func(*senderOptions)
+
+type senderOptions struct {
+	allowInsecureTLS     bool
+	allowPrivateNetworks bool
+	allowedHosts         []string
+}
+
+// WithAllowInsecureTLS explicitly allows workflow configs to set InsecureSkipVerify=true.
+func WithAllowInsecureTLS(allow bool) Option {
+	return func(o *senderOptions) {
+		o.allowInsecureTLS = allow
+	}
+}
+
+// WithAllowPrivateNetworks explicitly allows dialing RFC1918/loopback SMTP relays.
+// Cloud metadata and link-local addresses remain unconditionally blocked.
+func WithAllowPrivateNetworks(allow bool) Option {
+	return func(o *senderOptions) {
+		o.allowPrivateNetworks = allow
+	}
+}
+
+// WithAllowedHosts restricts outbound SMTP connections to the given hostnames (exact or "*.suffix").
+func WithAllowedHosts(hosts ...string) Option {
+	return func(o *senderOptions) {
+		o.allowedHosts = append([]string(nil), hosts...)
+	}
+}
+
+var nullJSON = []byte("null")
+
+func envBoolEnabled(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "true", "1", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+func (o senderOptions) effectiveAllowInsecureTLS() bool {
+	return o.allowInsecureTLS || envBoolEnabled(EnvAllowInsecureTLS)
+}
+
+func (o senderOptions) buildDialPolicy() *netguard.Policy {
+	var netOpts []netguard.Option
+	if o.allowPrivateNetworks || envBoolEnabled(EnvAllowPrivateNetworks) {
+		netOpts = append(netOpts, netguard.WithAllowPrivateNetworks(true))
+	}
+	hosts := append([]string(nil), o.allowedHosts...)
+	if raw := strings.TrimSpace(os.Getenv(EnvAllowedSMTPHosts)); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if h := strings.TrimSpace(part); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	if len(hosts) > 0 {
+		netOpts = append(netOpts, netguard.WithAllowedHosts(hosts...))
+	}
+	return netguard.NewPolicy(netOpts...)
+}
 
 // TaskName is the registered task identifier for the SMTP email task.
 const TaskName = "smtp.send"
@@ -86,17 +161,35 @@ type Sender func(ctx context.Context, cfg Config, msg []byte) error
 // Task sends an email message via SMTP using the default net/smtp sender.
 var Task workflow.TaskFunc = New(nil)
 
-// New creates an SMTP TaskFunc using the provided Sender.
+// New creates an SMTP TaskFunc using the provided Sender with strict default security policies.
 // If sender is nil, the default net/smtp sender is used.
 func New(sender Sender) workflow.TaskFunc {
+	return NewWithOptions(sender)
+}
+
+// NewWithOptions creates an SMTP TaskFunc using the provided Sender and security options.
+// If sender is nil, the default net/smtp sender is used.
+func NewWithOptions(sender Sender, opts ...Option) workflow.TaskFunc {
+	var sopts senderOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&sopts)
+		}
+	}
 	if sender == nil {
-		sender = defaultSMTPSender
+		sender = func(ctx context.Context, cfg Config, msg []byte) error {
+			return defaultSMTPSenderWithPolicy(ctx, cfg, msg, sopts.buildDialPolicy())
+		}
 	}
 
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 		cfg, err := resolveSMTPConfig(ctx, input)
 		if err != nil {
 			return nil, err
+		}
+
+		if cfg.InsecureSkipVerify && !sopts.effectiveAllowInsecureTLS() {
+			return nil, fmt.Errorf("smtp task: insecureSkipVerify is disabled by default (enable via %s=true or smtptask.WithAllowInsecureTLS(true))", EnvAllowInsecureTLS)
 		}
 
 		msg, err := buildMIMEMessage(cfg)
@@ -175,7 +268,7 @@ func resolveFromTypedConfig(ctx context.Context, input json.RawMessage, sc *mode
 	}
 
 	body := resolve(sc.Body)
-	if body == "" && len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+	if body == "" && len(input) > 0 && !bytes.Equal(bytes.TrimSpace(input), nullJSON) {
 		body = string(input)
 	}
 
@@ -206,7 +299,7 @@ func resolveTypedAddressList(ctx context.Context, input json.RawMessage, items [
 	if len(items) == 0 {
 		return nil
 	}
-	var addrs []string
+	addrs := make([]string, 0, len(items))
 	for _, raw := range items {
 		resolved := workflow.ResolvePlaceholders(ctx, input, raw)
 		for _, part := range strings.Split(resolved, ",") {
@@ -282,7 +375,7 @@ func resolveFromLegacyConfig(ctx context.Context, input json.RawMessage) (Config
 	body, hasBody := workflow.GetConfigString(ctx, ConfigBody)
 	if hasBody {
 		body = resolve(body)
-	} else if len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+	} else if len(input) > 0 && !bytes.Equal(bytes.TrimSpace(input), nullJSON) {
 		body = string(input)
 	}
 
@@ -325,6 +418,7 @@ func resolveAddressList(ctx context.Context, input json.RawMessage, key string) 
 			}
 		}
 	case []string:
+		addrs = make([]string, 0, len(v))
 		for _, a := range v {
 			resolved := workflow.ResolvePlaceholders(ctx, input, a)
 			for _, part := range strings.Split(resolved, ",") {
@@ -334,6 +428,7 @@ func resolveAddressList(ctx context.Context, input json.RawMessage, key string) 
 			}
 		}
 	case []any:
+		addrs = make([]string, 0, len(v))
 		for _, item := range v {
 			resolved := workflow.ResolvePlaceholders(ctx, input, fmt.Sprint(item))
 			for _, part := range strings.Split(resolved, ",") {
@@ -350,15 +445,16 @@ func resolveAddressList(ctx context.Context, input json.RawMessage, key string) 
 
 func buildMIMEMessage(cfg Config) ([]byte, error) {
 	if hasCRLF(cfg.From) || hasCRLF(cfg.Subject) || hasCRLF(cfg.ContentType) {
-		return nil, fmt.Errorf("smtp task: header values must not contain CR/LF")
+		return nil, fmt.Errorf("smtp task: header values must not contain CR/LF/NUL")
 	}
 	for _, addr := range cfg.AllRecipients() {
 		if hasCRLF(addr) {
-			return nil, fmt.Errorf("smtp task: recipient %q must not contain CR/LF", addr)
+			return nil, fmt.Errorf("smtp task: recipient %q must not contain CR/LF/NUL", addr)
 		}
 	}
 
 	var buf bytes.Buffer
+	buf.Grow(256 + len(cfg.Body))
 	fmt.Fprintf(&buf, "From: %s\r\n", cfg.From)
 	fmt.Fprintf(&buf, "To: %s\r\n", strings.Join(cfg.To, ", "))
 	if len(cfg.CC) > 0 {
@@ -373,30 +469,52 @@ func buildMIMEMessage(cfg Config) ([]byte, error) {
 }
 
 func hasCRLF(s string) bool {
-	return strings.ContainsAny(s, "\r\n")
+	return strings.ContainsAny(s, "\r\n\x00")
 }
 
-func defaultSMTPSender(ctx context.Context, cfg Config, msg []byte) error {
+func defaultSMTPSenderWithPolicy(ctx context.Context, cfg Config, msg []byte, policy *netguard.Policy) error {
+	if err := policy.ValidateURL(&url.URL{Scheme: "https", Host: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))}); err != nil {
+		return err
+	}
+
+	sendCtx := ctx
+	if cfg.Timeout > 0 {
+		var cancel context.CancelFunc
+		sendCtx, cancel = context.WithTimeout(ctx, cfg.Timeout)
+		defer cancel()
+	}
+
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	tlsCfg := &tls.Config{
 		ServerName:         cfg.Host,
+		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: cfg.InsecureSkipVerify,
 	}
 
-	dialer := &net.Dialer{Timeout: cfg.Timeout}
+	dialer := &net.Dialer{
+		Timeout: cfg.Timeout,
+		Control: policy.DialControl,
+	}
 	var (
 		conn net.Conn
 		err  error
 	)
 	if cfg.UseTLS {
 		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
-		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
+		conn, err = tlsDialer.DialContext(sendCtx, "tcp", addr)
 	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
+		conn, err = dialer.DialContext(sendCtx, "tcp", addr)
 	}
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", addr, err)
 	}
+	if deadline, ok := sendCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stopCancel := context.AfterFunc(sendCtx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+	defer stopCancel()
 
 	client, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {

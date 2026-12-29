@@ -25,7 +25,7 @@ func ToJSON(d *model.WorkflowDefinition) ([]byte, error) {
 func FromJSON(data []byte) (*model.WorkflowDefinition, error) {
 	var def model.WorkflowDefinition
 	if err := json.Unmarshal(data, &def); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidDefinition, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
 	}
 	if err := ValidateDefinition(&def); err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func SaveToFile(d *model.WorkflowDefinition, path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // LoadFromFile reads and validates a workflow definition from a JSON file.
@@ -64,7 +64,7 @@ func TemplateToJSON(t *model.WorkflowTemplate) ([]byte, error) {
 func TemplateFromJSON(data []byte) (*model.WorkflowTemplate, error) {
 	var tmpl model.WorkflowTemplate
 	if err := json.Unmarshal(data, &tmpl); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidTemplate, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidTemplate, err)
 	}
 	if normCat, ok := model.TemplateCategories.Normalize(tmpl.Category); ok {
 		tmpl.Category = normCat

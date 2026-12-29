@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
 	httptask "github.com/go-yaaf/yaaf-common-wf/tasks/http"
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -229,4 +230,31 @@ func TestHTTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 	assert.Equal(t, "Bearer tok-999", capturedAuth)
 	assert.Equal(t, "acme", capturedTenant)
 	assert.JSONEq(t, `{"status":"shipped","orderId":"ORD-88","amount":149.99,"approved":true,"items":["A","B"]}`, capturedBody)
+}
+
+func TestHTTPTaskDefaultClientBlocksGCPMetadataSSRF(t *testing.T) {
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister(httptask.TaskName, httptask.Task)
+	engine := newTestEngine(t, reg)
+
+	def, err := workflow.NewBuilder("ssrf-attack", "SSRF Metadata Attack").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("steal", httptask.TaskName,
+			workflow.WithHttpConfig(model.HttpTaskConfig{
+				Verb:     model.HttpVerbs.GET,
+				Endpoint: "http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token",
+				Headers: map[string]string{
+					"Metadata-Flavor": "Google",
+				},
+			}),
+		).
+		AddFinal("end").
+		Chain("start", "steal", "end").
+		Build()
+	require.NoError(t, err)
+
+	inst, err := engine.Run(context.Background(), def, json.RawMessage(`{}`))
+	require.Error(t, err)
+	require.ErrorIs(t, err, netguard.ErrBlockedRequest)
+	assert.Equal(t, model.WorkflowStatusCodes.FAILED, inst.Status)
 }

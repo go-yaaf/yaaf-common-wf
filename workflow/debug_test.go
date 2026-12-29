@@ -44,8 +44,11 @@ func TestDebugStepByStepSequentialAndResolvedPreview(t *testing.T) {
 			workflow.WithHttpConfig(model.HttpTaskConfig{
 				Verb:     "POST",
 				Endpoint: "{{config.baseUrl}}/orders/{{step.orderId}}",
-				Headers:  map[string]string{"X-Trace": "{{ctx.traceId}}"},
-				Body:     `{"orderId":"{{step.orderId}}","amount":{{step.amount}}}`,
+				Headers: map[string]string{
+					"Authorization": "Bearer secret-{{ctx.traceId}}",
+					"X-Trace":       "{{ctx.traceId}}",
+				},
+				Body: `{"orderId":"{{step.orderId}}","amount":{{step.amount}}}`,
 			}),
 			workflow.WithConfig("stepTag", "orders"),
 			workflow.WithSetContext("lastTier", "$.tier"),
@@ -85,6 +88,7 @@ func TestDebugStepByStepSequentialAndResolvedPreview(t *testing.T) {
 	strMap, okStr := httpPreview["headers"].(map[string]string)
 	require.True(t, okStr)
 	assert.Equal(t, "tr-001", strMap["X-Trace"])
+	assert.Equal(t, "••••••••", strMap["Authorization"])
 	assert.Equal(t, "staging", snap.PausedStep.WorkflowConfig["env"])
 	assert.Equal(t, "orders", snap.PausedStep.StepConfig["stepTag"])
 

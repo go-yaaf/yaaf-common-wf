@@ -1,15 +1,15 @@
 package main
 
 import (
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
-	"github.com/go-yaaf/yaaf-common-postgresql/postgresql"
 	yaafconfig "github.com/go-yaaf/yaaf-common/config"
 	"github.com/go-yaaf/yaaf-common/database"
 	"github.com/go-yaaf/yaaf-common/messaging"
+
+	wfserver "github.com/go-yaaf/yaaf-common-wf/server"
 )
 
 // ServerConfig holds runtime configuration injected via environment variables, CLI flags,
@@ -27,29 +27,28 @@ type ServerConfig struct {
 	TaskMessageBus      messaging.IMessageBus // Optional concrete TaskMessageBus injected programmatically
 	TaskDataCache       database.IDataCache   // Optional concrete TaskDataCache injected programmatically
 	ShardKey            string                // Optional tenant/shard key passed to workflow.WithShardKey
-	SeedData        bool                  // Seed starter workflows & templates if absent (default: true)
-	EnableScheduler bool                  // Enable built-in TIME trigger scheduler (default: true)
-	LogLevel        string                // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
-	LogJSONFormat   bool                  // Emit Cloud Run / GCP compatible JSON logs (default: true)
+	SeedData            bool                  // Seed starter workflows & templates if absent (default: true)
+	EnableScheduler     bool                  // Enable built-in TIME trigger scheduler (default: true)
+	CORSAllowedOrigins  []string              // Optional CORS allowed origins (env: CORS_ALLOWED_ORIGINS, comma-separated)
+	LogLevel            string                // Log level: DEBUG, INFO, WARN, ERROR (default: INFO)
+	LogJSONFormat       bool                  // Emit Cloud Run / GCP compatible JSON logs (default: true)
 }
-
-var _ = postgresql.NewPostgresDatabase
 
 // LoadServerConfigFromEnv builds a ServerConfig from environment variables with Cloud Run-friendly defaults.
 func LoadServerConfigFromEnv() ServerConfig {
 	cfg := ServerConfig{
-		Port:            8080,
-		UIDir:           "examples/ui/dist/yaaf-wf-ui/browser",
+		Port:                8080,
+		UIDir:               "examples/ui/dist/yaaf-wf-ui/browser",
 		DatabaseURI:         firstNonEmptyEnv("DATABASE_URI", "WF_DATABASE_URI"),
 		InstanceDatabaseURI: firstNonEmptyEnv("INSTANCE_DATABASE_URI", "WF_INSTANCE_DATABASE_URI"),
 		TaskDatabaseURI:     firstNonEmptyEnv("TASK_DATABASE_URI"),
-		DataCacheURI:    firstNonEmptyEnv("TASK_DATACACHE_URI", "DATACACHE_URI", "WF_DATACACHE_URI"),
-		MessagingURI:    firstNonEmptyEnv("TASK_MESSAGING_URI", "MESSAGING_URI", "WF_MESSAGING_URI"),
-		ShardKey:        strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
-		SeedData:        parseBoolEnv("SEED_DATA", true),
-		EnableScheduler: parseBoolEnv("SCHEDULER_ENABLED", true),
-		LogLevel:        strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
-		LogJSONFormat:   parseBoolEnv("LOG_JSON_FORMAT", true),
+		DataCacheURI:        firstNonEmptyEnv("TASK_DATACACHE_URI", "DATACACHE_URI", "WF_DATACACHE_URI"),
+		MessagingURI:        firstNonEmptyEnv("TASK_MESSAGING_URI", "MESSAGING_URI", "WF_MESSAGING_URI"),
+		ShardKey:            strings.TrimSpace(os.Getenv("WF_SHARD_KEY")),
+		SeedData:            parseBoolEnv("SEED_DATA", true),
+		EnableScheduler:     parseBoolEnv("SCHEDULER_ENABLED", true),
+		LogLevel:            strings.ToUpper(strings.TrimSpace(os.Getenv("LOG_LEVEL"))),
+		LogJSONFormat:       parseBoolEnv("LOG_JSON_FORMAT", true),
 	}
 
 	if envPort := strings.TrimSpace(os.Getenv("PORT")); envPort != "" {
@@ -59,6 +58,13 @@ func LoadServerConfigFromEnv() ServerConfig {
 	}
 	if envUI, ok := os.LookupEnv("UI_DIR"); ok {
 		cfg.UIDir = strings.TrimSpace(envUI)
+	}
+	if envCORS := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); envCORS != "" {
+		for _, part := range strings.Split(envCORS, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, trimmed)
+			}
+		}
 	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = "INFO"
@@ -106,18 +112,5 @@ func parseBoolEnv(key string, fallback bool) bool {
 
 // redactURI masks any password component inside a connection URI so credentials never leak into logs.
 func redactURI(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "<redacted>"
-	}
-	if parsed.User != nil {
-		if _, hasPassword := parsed.User.Password(); hasPassword {
-			parsed.User = url.UserPassword(parsed.User.Username(), "xxxxx")
-		}
-	}
-	return parsed.String()
+	return wfserver.RedactURI(raw)
 }

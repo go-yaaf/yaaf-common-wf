@@ -22,7 +22,7 @@ func newTestStore(t *testing.T) *yaafdb.Store {
 
 	store, err := yaafdb.NewStore(db)
 	require.NoError(t, err)
-	require.NoError(t, store.InitDDL())
+	require.NoError(t, store.InitDDL(context.Background()))
 	return store
 }
 
@@ -74,7 +74,7 @@ func TestStoreWithEngineEndToEnd(t *testing.T) {
 
 	store, err := yaafdb.NewStore(db)
 	require.NoError(t, err)
-	require.NoError(t, store.InitDDL())
+	require.NoError(t, store.InitDDL(ctx))
 
 	reg := workflow.NewTaskRegistry()
 	reg.MustRegister("greet", func(_ context.Context, in json.RawMessage) (json.RawMessage, error) {

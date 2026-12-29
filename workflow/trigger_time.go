@@ -267,6 +267,8 @@ func WithSchedulerClock(nowFn func() time.Time) EngineOption {
 
 type scheduleRuntimeState struct {
 	fingerprint         string
+	loc                 *time.Location
+	sched               *CronSchedule
 	lastFiredMinuteUnix int64
 	nextIntervalAt      time.Time
 }
@@ -375,18 +377,26 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 			continue
 		}
 
-		mode, cronExpr, intervalSec, loc, ok := parseTimeStepConfig(initStep.Config)
+		mode, cronExpr, intervalSec, ok := readTimeStepRawConfig(initStep.Config)
 		if !ok {
 			logger.Warn("skipping TIME trigger on workflow %q: invalid schedule configuration", def.Id)
 			continue
 		}
 
 		activeIDs[def.Id] = struct{}{}
-		fingerprint := fmt.Sprintf("%s|%s|%d|%s", mode, cronExpr, intervalSec, loc.String())
+		fingerprint := fmt.Sprintf("%s|%s|%d|%s", mode, cronExpr, intervalSec, tzNameFromConfig(initStep.Config))
 		st, exists := e.schedStates[def.Id]
 		if !exists || st.fingerprint != fingerprint {
+			loc, sched, err := compileTimeStepSchedule(mode, cronExpr, tzNameFromConfig(initStep.Config))
+			if err != nil {
+				logger.Warn("skipping TIME trigger on workflow %q: invalid schedule configuration: %s", def.Id, err.Error())
+				delete(activeIDs, def.Id)
+				continue
+			}
 			e.schedStates[def.Id] = &scheduleRuntimeState{
 				fingerprint:         fingerprint,
+				loc:                 loc,
+				sched:               sched,
 				lastFiredMinuteUnix: now.In(loc).Truncate(time.Minute).Unix(),
 				nextIntervalAt:      now.Add(time.Duration(intervalSec) * time.Second),
 			}
@@ -398,19 +408,18 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 
 		switch mode {
 		case "cron":
-			curMin := now.In(loc).Truncate(time.Minute)
+			curMin := now.In(st.loc).Truncate(time.Minute)
 			curUnix := curMin.Unix()
 			if curUnix <= st.lastFiredMinuteUnix {
 				continue
 			}
 			st.lastFiredMinuteUnix = curUnix
 
-			sched, err := ParseCronSchedule(cronExpr)
-			if err != nil || !sched.Matches(curMin) {
+			if st.sched == nil || !st.sched.Matches(curMin) {
 				continue
 			}
 			slotKey := fmt.Sprintf("wf:sched:%s:cron:%d", def.Id, curUnix)
-			if !e.acquireScheduleSlot(slotKey, 2*time.Minute) {
+			if !e.acquireScheduleSlot(ctx, slotKey, 2*time.Minute) {
 				continue
 			}
 
@@ -418,7 +427,7 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 				"triggerType":      "TIME",
 				"scheduleMode":     "cron",
 				"cron":             cronExpr,
-				"timezone":         loc.String(),
+				"timezone":         st.loc.String(),
 				"scheduledAt":      curMin.Format(time.RFC3339),
 				"triggerTimestamp": now.UnixMilli(),
 			}
@@ -433,7 +442,7 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 			st.nextIntervalAt = now.Add(stepDur)
 
 			slotKey := fmt.Sprintf("wf:sched:%s:interval:%d:%d", def.Id, intervalSec, slotIdx)
-			if !e.acquireScheduleSlot(slotKey, stepDur) {
+			if !e.acquireScheduleSlot(ctx, slotKey, stepDur) {
 				continue
 			}
 
@@ -441,8 +450,8 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 				"triggerType":      "TIME",
 				"scheduleMode":     "interval",
 				"intervalSec":      intervalSec,
-				"timezone":         loc.String(),
-				"scheduledAt":      now.In(loc).Format(time.RFC3339),
+				"timezone":         st.loc.String(),
+				"scheduledAt":      now.In(st.loc).Format(time.RFC3339),
 				"triggerTimestamp": now.UnixMilli(),
 			}
 			e.dispatchScheduledWorkflow(ctx, def, initStep, meta)
@@ -456,14 +465,14 @@ func (e *Engine) evaluateSchedulesLocked(ctx context.Context, seedOnly bool) {
 	}
 }
 
-func (e *Engine) acquireScheduleSlot(slotKey string, ttl time.Duration) bool {
+func (e *Engine) acquireScheduleSlot(ctx context.Context, slotKey string, ttl time.Duration) bool {
 	if e.cache == nil {
 		return true
 	}
 	if ttl <= 0 {
 		ttl = time.Minute
 	}
-	ok, err := e.cache.SetRawNX(slotKey, []byte("1"), ttl)
+	ok, err := e.cache.SetRawNX(ctx, slotKey, []byte("1"), ttl)
 	if err != nil {
 		// Fail open on transient cache error so schedules still run locally.
 		logger.Warn("scheduler cache lock failed for %s: %s", slotKey, err.Error())
@@ -495,41 +504,50 @@ func findInitialTimeStep(def *model.WorkflowDefinition) (model.StepDefinition, b
 	return model.StepDefinition{}, false
 }
 
-func parseTimeStepConfig(cfg entity.Json) (mode, cronExpr string, intervalSec int, loc *time.Location, ok bool) {
+func tzNameFromConfig(cfg entity.Json) string {
+	tzName := configStringValue(cfg, "timezone")
+	if tzName == "" {
+		return "UTC"
+	}
+	return tzName
+}
+
+func readTimeStepRawConfig(cfg entity.Json) (mode, cronExpr string, intervalSec int, ok bool) {
 	mode = strings.ToLower(configStringValue(cfg, "scheduleMode"))
 	if mode == "" {
 		mode = "cron"
 	}
-
-	tzName := configStringValue(cfg, "timezone")
-	if tzName == "" {
-		tzName = "UTC"
-	}
-	var err error
-	loc, err = time.LoadLocation(tzName)
-	if err != nil {
-		return "", "", 0, nil, false
-	}
-
 	switch mode {
 	case "cron":
 		cronExpr = configStringValue(cfg, "cron")
 		if cronExpr == "" {
 			cronExpr = "0 9 * * 1-5"
 		}
-		if _, err := ParseCronSchedule(cronExpr); err != nil {
-			return "", "", 0, nil, false
-		}
-		return "cron", cronExpr, 0, loc, true
+		return "cron", cronExpr, 0, true
 	case "interval":
 		intervalSec = configIntValue(cfg, "intervalSec", 3600)
 		if intervalSec < 1 {
-			return "", "", 0, nil, false
+			return "", "", 0, false
 		}
-		return "interval", "", intervalSec, loc, true
+		return "interval", "", intervalSec, true
 	default:
-		return "", "", 0, nil, false
+		return "", "", 0, false
 	}
+}
+
+func compileTimeStepSchedule(mode, cronExpr, tzName string) (*time.Location, *CronSchedule, error) {
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mode == "cron" {
+		sched, err := ParseCronSchedule(cronExpr)
+		if err != nil {
+			return nil, nil, err
+		}
+		return loc, sched, nil
+	}
+	return loc, nil, nil
 }
 
 func resolveTimeTriggerInput(cfg entity.Json) json.RawMessage {

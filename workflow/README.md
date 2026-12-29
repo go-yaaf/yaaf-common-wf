@@ -195,7 +195,7 @@ reg.MustRegisterCondition("isHighValue", workflow.TypedCondition(func(ctx contex
 | `tasks.TaskHTTP` | `http.request` | Configured via `WithHttpConfig(model.HttpTaskConfig{...})` or generic config |
 | `tasks.TaskSMTP` | `smtp.send` | Configured via `WithSmtpConfig(model.SmtpTaskConfig{...})` |
 | `tasks.TaskMessaging` | `mq.publish` | Requires `WithTaskMessageBus`; configured via `WithMessagingConfig` |
-| `tasks.TaskDatabase` | `db.query` | Uses `WithTaskDatabase` (falls back to `mainDB`); optional `DSN` override via `WithDbConfig` |
+| `tasks.TaskDatabase` | `db.query` | Executes strictly against `WithTaskDatabase` (falls back to `mainDB`); configured via `WithDbConfig` |
 | `tasks.TaskCache` | `cache.op` | Requires `WithTaskDataCache`; configured via `WithCacheConfig` |
 | `tasks.TaskAI` | `ai.prompt` | Configured via `WithAiConfig(model.AiTaskConfig{...})` |
 | `tasks.TaskJSONMap` | `json.map` | JSON reshaping / mapping (`mapping`, `includeUnmapped`) |

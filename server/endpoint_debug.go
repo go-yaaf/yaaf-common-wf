@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -52,9 +51,9 @@ func (h *DebugEndpoint) RestEntries() []web.RestEntry {
 
 func (h *DebugEndpoint) start(c *gin.Context) {
 	var req StartDebugRequest
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := readLimitedBody(c)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	if len(body) > 0 {
@@ -99,9 +98,9 @@ func (h *DebugEndpoint) get(c *gin.Context) {
 func (h *DebugEndpoint) step(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	var req workflow.DebugStepInput
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := readLimitedBody(c)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	if len(body) > 0 {
@@ -135,8 +134,8 @@ func (h *DebugEndpoint) breakpoints(c *gin.Context) {
 	var body struct {
 		Breakpoints []string `json:"breakpoints"`
 	}
-	if err := json.NewDecoder(c.Request.Body).Decode(&body); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &body); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	snap, err := h.service.UpdateDebugBreakpoints(id, body.Breakpoints)

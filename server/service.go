@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-yaaf/yaaf-common/entity"
+	"github.com/go-yaaf/yaaf-common/logger"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
@@ -77,16 +78,20 @@ func (s *WorkflowService) ListDefinitions(ctx context.Context, search string, pa
 			!strings.Contains(strings.ToLower(def.Description), q) {
 			continue
 		}
-		filtered = append(filtered, def)
+		filtered = append(filtered, workflow.RedactDefinitionSecrets(def))
 	}
 
 	total := len(filtered)
 	return paginateSlice(filtered, page, size), total, nil
 }
 
-// GetDefinition fetches a single workflow definition by ID.
+// GetDefinition fetches a single workflow definition by ID with literal secrets redacted.
 func (s *WorkflowService) GetDefinition(ctx context.Context, id string) (*model.WorkflowDefinition, error) {
-	return s.store.GetDefinition(ctx, id)
+	def, err := s.store.GetDefinition(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return workflow.RedactDefinitionSecrets(def), nil
 }
 
 // CreateDefinition validates and creates a new workflow definition.
@@ -107,16 +112,19 @@ func (s *WorkflowService) CreateDefinition(ctx context.Context, def *model.Workf
 		return nil, err
 	}
 	if _, err := s.store.GetDefinition(ctx, def.Id); err == nil {
-		return nil, fmt.Errorf("workflow definition %q already exists", def.Id)
+		return nil, fmt.Errorf("%w: %s", workflow.ErrDefinitionAlreadyExists, def.Id)
 	}
 	if err := s.store.SaveDefinition(ctx, def); err != nil {
 		return nil, err
 	}
-	_ = s.engine.SyncEntityChangeTriggers(ctx)
-	return s.store.GetDefinition(ctx, def.Id)
+	if err := s.engine.SyncEntityChangeTriggers(ctx); err != nil {
+		logger.Warn("failed to sync entity change triggers after creating definition %q: %s", def.Id, err.Error())
+	}
+	return s.GetDefinition(ctx, def.Id)
 }
 
 // UpdateDefinition validates and updates an existing workflow definition.
+// Masked secret placeholders (workflow.RedactedPlaceholder) preserve the previously stored values.
 func (s *WorkflowService) UpdateDefinition(ctx context.Context, id string, def *model.WorkflowDefinition) (*model.WorkflowDefinition, error) {
 	if def == nil {
 		return nil, fmt.Errorf("%w: request body is empty", workflow.ErrInvalidDefinition)
@@ -132,14 +140,17 @@ func (s *WorkflowService) UpdateDefinition(ctx context.Context, id string, def *
 	if strings.TrimSpace(def.Version) == "" {
 		def.Version = "1.0"
 	}
+	workflow.RestoreRedactedDefinitionSecrets(def, existing)
 	if err := workflow.ValidateDefinition(def); err != nil {
 		return nil, err
 	}
 	if err := s.store.SaveDefinition(ctx, def); err != nil {
 		return nil, err
 	}
-	_ = s.engine.SyncEntityChangeTriggers(ctx)
-	return s.store.GetDefinition(ctx, def.Id)
+	if err := s.engine.SyncEntityChangeTriggers(ctx); err != nil {
+		logger.Warn("failed to sync entity change triggers after updating definition %q: %s", def.Id, err.Error())
+	}
+	return s.GetDefinition(ctx, def.Id)
 }
 
 // DeleteDefinition removes a workflow definition by ID.
@@ -168,12 +179,21 @@ func (s *WorkflowService) ListTemplates(ctx context.Context, category, vendor, s
 		return nil, 0, err
 	}
 	total := len(all)
-	return paginateSlice(all, page, size), total, nil
+	paged := paginateSlice(all, page, size)
+	out := make([]*model.WorkflowTemplate, len(paged))
+	for i, tmpl := range paged {
+		out[i] = workflow.RedactTemplateSecrets(tmpl)
+	}
+	return out, total, nil
 }
 
-// GetTemplate fetches a single workflow template by ID.
+// GetTemplate fetches a single workflow template by ID with literal secrets redacted.
 func (s *WorkflowService) GetTemplate(ctx context.Context, id string) (*model.WorkflowTemplate, error) {
-	return s.store.GetTemplate(ctx, id)
+	tmpl, err := s.store.GetTemplate(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return workflow.RedactTemplateSecrets(tmpl), nil
 }
 
 // CreateTemplate validates and persists a new workflow template.
@@ -197,15 +217,16 @@ func (s *WorkflowService) CreateTemplate(ctx context.Context, tmpl *model.Workfl
 		return nil, err
 	}
 	if _, err := s.store.GetTemplate(ctx, tmpl.Id); err == nil {
-		return nil, fmt.Errorf("workflow template %q already exists", tmpl.Id)
+		return nil, fmt.Errorf("%w: %s", workflow.ErrTemplateAlreadyExists, tmpl.Id)
 	}
 	if err := s.store.SaveTemplate(ctx, tmpl); err != nil {
 		return nil, err
 	}
-	return s.store.GetTemplate(ctx, tmpl.Id)
+	return s.GetTemplate(ctx, tmpl.Id)
 }
 
 // UpdateTemplate validates and updates an existing workflow template.
+// Masked secret placeholders (workflow.RedactedPlaceholder) preserve the previously stored values.
 func (s *WorkflowService) UpdateTemplate(ctx context.Context, id string, tmpl *model.WorkflowTemplate) (*model.WorkflowTemplate, error) {
 	if tmpl == nil {
 		return nil, fmt.Errorf("%w: request body is empty", workflow.ErrInvalidTemplate)
@@ -224,13 +245,14 @@ func (s *WorkflowService) UpdateTemplate(ctx context.Context, id string, tmpl *m
 	if normCat, ok := model.TemplateCategories.Normalize(tmpl.Category); ok {
 		tmpl.Category = normCat
 	}
+	workflow.RestoreRedactedTemplateSecrets(tmpl, existing)
 	if err := workflow.ValidateTemplateTasks(tmpl, s.registry); err != nil {
 		return nil, err
 	}
 	if err := s.store.SaveTemplate(ctx, tmpl); err != nil {
 		return nil, err
 	}
-	return s.store.GetTemplate(ctx, tmpl.Id)
+	return s.GetTemplate(ctx, tmpl.Id)
 }
 
 // DeleteTemplate removes a workflow template by ID.
@@ -445,4 +467,9 @@ func isNotFoundErr(err error) bool {
 		errors.Is(err, workflow.ErrTemplateNotFound) ||
 		errors.Is(err, workflow.ErrInstanceNotFound) ||
 		errors.Is(err, workflow.ErrDebugSessionNotFound)
+}
+
+func isConflictErr(err error) bool {
+	return errors.Is(err, workflow.ErrDefinitionAlreadyExists) ||
+		errors.Is(err, workflow.ErrTemplateAlreadyExists)
 }

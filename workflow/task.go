@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,8 +20,8 @@ type TaskFunc func(ctx context.Context, input json.RawMessage) (json.RawMessage,
 func TypedTask[In, Out any](fn func(ctx context.Context, in In) (Out, error)) TaskFunc {
 	return func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 		var in In
-		if len(raw) > 0 && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &in); err != nil {
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
+			if err := json.Unmarshal(trimmed, &in); err != nil {
 				return nil, fmt.Errorf("unmarshal task input: %w", err)
 			}
 		}

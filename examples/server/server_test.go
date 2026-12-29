@@ -45,10 +45,10 @@ func TestServerHealthAndTaskCatalog(t *testing.T) {
 
 	h := app.server.Handler()
 
-	// Health check
+	// Health check (strict same-origin CORS default: no wildcard header)
 	rec := doRequest(t, h, http.MethodGet, "/health", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"))
 
 	var healthResp yaafrest.ActionResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &healthResp))
@@ -535,7 +535,7 @@ func TestServerEntityChangeTriggerEndToEnd(t *testing.T) {
 
 	// Publish an ENTITY-{table}-{key} creation message matching the seeded "sample-order" workflow
 	// (INITIAL trigger: ENTITY_CHANGE, entityName: "Order", events: ["create"])
-	err = app.wfServer.MessageBus().Publish(&messaging.EntityMessage{
+	err = app.wfServer.MessageBus().Publish(context.Background(), &messaging.EntityMessage{
 		BaseMessage: messaging.BaseMessage{
 			MsgTopic:     "ENTITY-orders-",
 			MsgOpCode:    int(entity.AddEntity),
@@ -734,11 +734,11 @@ func TestServerSeparateInstanceDatabase(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &runResp))
 	require.NotNil(t, runResp.Entity)
 
-	inMain, err := app.wfServer.Database().Exists(model.NewWorkflowInstance, runResp.Entity.Id)
+	inMain, err := app.wfServer.Database().Exists(context.Background(), model.NewWorkflowInstance, runResp.Entity.Id)
 	require.NoError(t, err)
 	assert.False(t, inMain)
 
-	inInst, err := instDB.Exists(model.NewWorkflowInstance, runResp.Entity.Id)
+	inInst, err := instDB.Exists(context.Background(), model.NewWorkflowInstance, runResp.Entity.Id)
 	require.NoError(t, err)
 	assert.True(t, inInst)
 }

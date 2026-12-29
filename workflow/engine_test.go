@@ -866,10 +866,10 @@ func TestEngineDatabaseOptionsAndFallbacks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, mainDB, seenTaskDB)
 
-	exists, err := mainDB.Exists(model.NewWorkflowDefinition, "db-routing")
+	exists, err := mainDB.Exists(ctx, model.NewWorkflowDefinition, "db-routing")
 	require.NoError(t, err)
 	assert.True(t, exists)
-	exists, err = mainDB.Exists(model.NewWorkflowInstance, inst1.Id)
+	exists, err = mainDB.Exists(ctx, model.NewWorkflowInstance, inst1.Id)
 	require.NoError(t, err)
 	assert.True(t, exists)
 
@@ -920,21 +920,21 @@ func TestEngineDatabaseOptionsAndFallbacks(t *testing.T) {
 	assert.Same(t, taskDB, seenTaskDB)
 
 	// Definitions & templates live only in mainDB2.
-	defInMain, err := mainDB2.Exists(model.NewWorkflowDefinition, "db-routing")
+	defInMain, err := mainDB2.Exists(ctx, model.NewWorkflowDefinition, "db-routing")
 	require.NoError(t, err)
 	assert.True(t, defInMain)
-	defInInst, err := instDB.Exists(model.NewWorkflowDefinition, "db-routing")
+	defInInst, err := instDB.Exists(ctx, model.NewWorkflowDefinition, "db-routing")
 	require.NoError(t, err)
 	assert.False(t, defInInst)
-	tmplInMain, err := mainDB2.Exists(model.NewWorkflowTemplate, "tpl-split")
+	tmplInMain, err := mainDB2.Exists(ctx, model.NewWorkflowTemplate, "tpl-split")
 	require.NoError(t, err)
 	assert.True(t, tmplInMain)
 
 	// Instances live only in instDB.
-	instInMain, err := mainDB2.Exists(model.NewWorkflowInstance, inst2.Id)
+	instInMain, err := mainDB2.Exists(ctx, model.NewWorkflowInstance, inst2.Id)
 	require.NoError(t, err)
 	assert.False(t, instInMain)
-	instInInst, err := instDB.Exists(model.NewWorkflowInstance, inst2.Id)
+	instInInst, err := instDB.Exists(ctx, model.NewWorkflowInstance, inst2.Id)
 	require.NoError(t, err)
 	assert.True(t, instInInst)
 

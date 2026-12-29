@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -265,11 +264,11 @@ func (s *DebugSession) beforeStep(
 		return debugBeforeResult{input: input}, nil
 	}
 
-	// Build paused inspection payload outside state lock using deep snapshots.
+	// Build paused inspection payload outside state lock using deep, secret-redacted snapshots.
 	stepCfgCtx := withStepDefinition(withStepConfig(ctx, graph.config, step.Config), step)
-	wfCfgJson := stringMapToJson(graph.config)
-	rawStepCfg := cloneJsonMap(step.Config)
-	mergedCfg := ConfigFromContext(stepCfgCtx)
+	wfCfgJson := RedactSensitiveMap(stringMapToJson(graph.config))
+	rawStepCfg := RedactSensitiveMap(step.Config)
+	mergedCfg := RedactSensitiveMap(ConfigFromContext(stepCfgCtx))
 	preview := BuildStepResolvedPreview(stepCfgCtx, step, input)
 	liveCtx := s.state.globalCtx.Snapshot()
 
@@ -471,9 +470,11 @@ func (s *DebugSession) SetBreakpoints(stepIDs []string) *model.DebugSnapshot {
 // Stop aborts the debug session and waits briefly for the workflow instance to record its canceled status.
 func (s *DebugSession) Stop() (*model.DebugSnapshot, error) {
 	s.cancel()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-s.doneCh:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 	}
 	return s.Snapshot(), nil
 }
@@ -721,8 +722,9 @@ func (e *Engine) pruneFinishedDebugLocked() {
 }
 
 // BuildStepResolvedPreview computes a preview of step configuration fields with runtime {{...}}
-// placeholders resolved against the current input, GlobalContext, and Config.
+// placeholders resolved against the current input, GlobalContext, and Config (secrets are masked).
 func BuildStepResolvedPreview(ctx context.Context, step model.StepDefinition, input json.RawMessage) entity.Json {
+	ctx = withMaskedSecretResolver(ctx)
 	preview := make(entity.Json)
 
 	if step.HttpConfig != nil || step.Task == "http.request" {
@@ -749,14 +751,18 @@ func BuildStepResolvedPreview(ctx context.Context, step model.StepDefinition, in
 		endpoint := strings.TrimSpace(ResolvePlaceholders(ctx, input, hc.Endpoint))
 		body := ResolvePlaceholders(ctx, input, hc.Body)
 		if body == "" && (verb == model.HttpVerbs.POST || verb == model.HttpVerbs.PUT) &&
-			len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+			len(input) > 0 && !bytes.Equal(bytes.TrimSpace(input), nullJSON) {
 			body = string(input)
 		}
 		headers := make(map[string]string, len(hc.Headers))
 		for k, v := range hc.Headers {
 			rk := strings.TrimSpace(ResolvePlaceholders(ctx, input, k))
 			if rk != "" {
-				headers[rk] = ResolvePlaceholders(ctx, input, v)
+				rv := ResolvePlaceholders(ctx, input, v)
+				if isSensitiveHTTPHeader(rk) && strings.TrimSpace(rv) != "" {
+					rv = "••••••••"
+				}
+				headers[rk] = rv
 			}
 		}
 		preview["http"] = entity.Json{
@@ -828,7 +834,7 @@ func BuildStepResolvedPreview(ctx context.Context, step model.StepDefinition, in
 			}
 		}
 		payload := ResolvePlaceholders(ctx, input, mc.Payload)
-		if payload == "" && len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
+		if payload == "" && len(input) > 0 && !bytes.Equal(bytes.TrimSpace(input), nullJSON) {
 			payload = string(input)
 		}
 		preview["messaging"] = entity.Json{
@@ -851,17 +857,11 @@ func BuildStepResolvedPreview(ctx context.Context, step model.StepDefinition, in
 		if op == "" {
 			op = "QUERY"
 		}
-		driver := strings.TrimSpace(ResolvePlaceholders(ctx, input, dc.Driver))
-		if driver == "" {
-			driver = "yaaf"
-		}
 		resolvedParams := make([]any, 0, len(dc.Params))
 		for _, p := range dc.Params {
 			resolvedParams = append(resolvedParams, ResolveValuePlaceholders(ctx, input, p))
 		}
 		preview["database"] = entity.Json{
-			"driver":    driver,
-			"dsn":       maskDSNPassword(ResolvePlaceholders(ctx, input, dc.DSN)),
 			"operation": op,
 			"query":     ResolvePlaceholders(ctx, input, dc.Query),
 			"params":    resolvedParams,
@@ -917,7 +917,7 @@ func BuildStepResolvedPreview(ctx context.Context, step model.StepDefinition, in
 	if len(step.Config) > 0 {
 		resolvedCfg := ResolveValuePlaceholders(ctx, input, step.Config)
 		if m, ok := resolvedCfg.(map[string]any); ok {
-			preview["config"] = m
+			preview["config"] = RedactSensitiveMap(entity.Json(m))
 		}
 	}
 
@@ -941,13 +941,13 @@ func BuildStepVariablesSnapshot(
 ) entity.Json {
 	out := make(entity.Json)
 	if len(wfConfig) > 0 {
-		out["workflowConfig"] = stringMapToJson(wfConfig)
+		out["workflowConfig"] = RedactSensitiveMap(stringMapToJson(wfConfig))
 	}
 	if len(step.Config) > 0 {
-		out["stepConfig"] = deepCloneJsonMap(step.Config)
+		out["stepConfig"] = RedactSensitiveMap(step.Config)
 	}
 	if merged := ConfigFromContext(ctx); len(merged) > 0 {
-		out["mergedConfig"] = merged
+		out["mergedConfig"] = RedactSensitiveMap(merged)
 	}
 	if preview := BuildStepResolvedPreview(ctx, step, input); len(preview) > 0 {
 		out["resolvedPreview"] = preview
@@ -969,18 +969,11 @@ func stringMapToJson(m map[string]string) entity.Json {
 	return out
 }
 
-func maskDSNPassword(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+func isSensitiveHTTPHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "api-key", "x-auth-token":
+		return true
+	default:
+		return false
 	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.User == nil {
-		return raw
-	}
-	if _, hasPass := u.User.Password(); hasPass {
-		u.User = url.UserPassword(u.User.Username(), "••••••••")
-		return u.String()
-	}
-	return raw
 }

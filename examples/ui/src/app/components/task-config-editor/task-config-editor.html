@@ -143,31 +143,17 @@
   <div class="task-config-card">
     <div class="group-label">Database Configuration</div>
 
-    <div class="field">
-      <span class="field-label">Operation</span>
-      <p-selectbutton
-        [options]="dbOperationOptions"
-        optionLabel="label"
-        optionValue="value"
-        size="small"
-        [allowEmpty]="false"
-        [ngModel]="step().dbConfig?.operation ?? 'QUERY'"
-        (ngModelChange)="updateDbConfig({ operation: $event })"
-      />
-    </div>
-
     <div class="field-grid">
       <div class="field">
-        <span class="field-label">Driver</span>
-        <p-select
-          [options]="dbDriverOptions"
+        <span class="field-label">Operation</span>
+        <p-selectbutton
+          [options]="dbOperationOptions"
           optionLabel="label"
           optionValue="value"
           size="small"
-          [fluid]="true"
-          appendTo="body"
-          [ngModel]="step().dbConfig?.driver ?? 'yaaf'"
-          (ngModelChange)="updateDbConfig({ driver: $event })"
+          [allowEmpty]="false"
+          [ngModel]="step().dbConfig?.operation ?? 'QUERY'"
+          (ngModelChange)="updateDbConfig({ operation: $event })"
         />
       </div>
       <div class="field">
@@ -181,19 +167,6 @@
           (ngModelChange)="updateDbConfig({ timeoutSec: $event ?? 30 })"
         />
       </div>
-    </div>
-
-    <div class="field">
-      <span class="field-label">Connection String / DSN (optional)</span>
-      <input
-        type="text"
-        pInputText
-        pSize="small"
-        [fluid]="true"
-        [placeholder]="'{{config.dbUrl}} or leave empty for in-memory SQLite'"
-        [ngModel]="step().dbConfig?.dsn ?? ''"
-        (ngModelChange)="updateDbConfig({ dsn: $event })"
-      />
     </div>
 
     <div class="field">

@@ -95,21 +95,21 @@ func TestEntityChangeTriggerFiltersEventsShardsAndMetadata(t *testing.T) {
 	require.NoError(t, engine.SaveDefinition(ctx, defSharded))
 
 	// 1. Create event below filter (amount 40 < 100) -> should NOT trigger wf-order-create
-	require.NoError(t, workflow.PublishEntityChange(bus, entity.AddEntity, &testOrderEntity{
+	require.NoError(t, workflow.PublishEntityChange(ctx, bus, entity.AddEntity, &testOrderEntity{
 		BaseEntityEx: entity.BaseEntityEx{Id: "ord-low"},
 		OrderId:      "ORD-LOW",
 		Amount:       40,
 	}))
 
 	// 2. Create event matching filter (amount 150 >= 100) -> SHOULD trigger wf-order-create
-	require.NoError(t, workflow.PublishEntityChange(bus, entity.AddEntity, &testOrderEntity{
+	require.NoError(t, workflow.PublishEntityChange(ctx, bus, entity.AddEntity, &testOrderEntity{
 		BaseEntityEx: entity.BaseEntityEx{Id: "ord-high"},
 		OrderId:      "ORD-HIGH",
 		Amount:       150,
 	}))
 
 	// 3. Delete event on shard tenant-eu -> SHOULD trigger wf-order-eu-updates (and NOT wf-order-create)
-	require.NoError(t, workflow.PublishEntityChange(bus, entity.DeleteEntity, &testOrderEntity{
+	require.NoError(t, workflow.PublishEntityChange(ctx, bus, entity.DeleteEntity, &testOrderEntity{
 		BaseEntityEx: entity.BaseEntityEx{Id: "ord-eu-1"},
 		OrderId:      "ORD-EU-1",
 		Amount:       25,
@@ -117,7 +117,7 @@ func TestEntityChangeTriggerFiltersEventsShardsAndMetadata(t *testing.T) {
 	}))
 
 	// 4. Self-trigger guard: wf_inst changes must never trigger anything
-	require.NoError(t, workflow.PublishEntityChange(bus, entity.AddEntity, &model.WorkflowInstance{
+	require.NoError(t, workflow.PublishEntityChange(ctx, bus, entity.AddEntity, &model.WorkflowInstance{
 		BaseEntityEx: entity.BaseEntityEx{Id: "inst-noise"},
 		WorkflowId:   "wf-order-create",
 	}))

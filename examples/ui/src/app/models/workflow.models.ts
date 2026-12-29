@@ -71,12 +71,9 @@ export interface MessagingTaskConfig {
   payload?: string;
 }
 
-export type DbDriver = 'yaaf' | 'postgres' | 'sqlite';
 export type DbOperation = 'QUERY' | 'EXEC';
 
 export interface DbTaskConfig {
-  driver?: DbDriver;
-  dsn?: string;
   operation?: DbOperation;
   query: string;
   params?: string[];

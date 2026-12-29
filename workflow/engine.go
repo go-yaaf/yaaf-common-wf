@@ -98,7 +98,7 @@ type Engine struct {
 	instanceDB      database.IDatabase
 	taskDB          database.IDatabase
 	shardKey        string
-	store           *dbStore
+	store           *DBStore
 	instances       InstanceStore
 	definitions     DefinitionStore
 	templates       TemplateStore
@@ -106,12 +106,15 @@ type Engine struct {
 	cache           database.IDataCache
 	taskBus         messaging.IMessageBus
 	taskCache       database.IDataCache
+	secretResolver  SecretResolver
 	triggerShardKey string
 	schedTick       time.Duration
 	schedClock      func() time.Time
 
 	triggerMu      sync.Mutex
 	triggerRunning bool
+	triggerCtx     context.Context
+	triggerCancel  context.CancelFunc
 	triggerSubIDs  map[string]string
 
 	schedMu     sync.Mutex
@@ -158,13 +161,16 @@ func NewEngine(registry *TaskRegistry, opts ...EngineOption) (*Engine, error) {
 		e.taskDB = e.mainDB
 	}
 
-	st := newDBStore(e.mainDB, e.instanceDB, e.shardKey)
+	st, err := NewDBStore(e.mainDB, e.instanceDB, e.shardKey)
+	if err != nil {
+		return nil, err
+	}
 	e.store = st
 	e.instances = st
 	e.definitions = st
 	e.templates = st
 
-	if err := e.InitDDL(); err != nil {
+	if err := e.InitDDL(context.Background()); err != nil {
 		return nil, fmt.Errorf("workflow: init ddl: %w", err)
 	}
 	return e, nil
@@ -205,11 +211,11 @@ func (e *Engine) Store() Store {
 }
 
 // InitDDL creates workflow tables and indexes on the configured main and instance databases.
-func (e *Engine) InitDDL() error {
+func (e *Engine) InitDDL(ctx context.Context) error {
 	if e == nil || e.store == nil {
 		return fmt.Errorf("workflow: database store is not initialized")
 	}
-	return e.store.InitDDL()
+	return e.store.InitDDL(ctx)
 }
 
 // TaskMessageBus returns the injected messaging.IMessageBus used for "mq.publish" tasks, or nil.
@@ -311,7 +317,9 @@ func (e *Engine) SaveDefinition(ctx context.Context, def *model.WorkflowDefiniti
 		return err
 	}
 	if e.isTriggerListenerRunning() {
-		_ = e.SyncEntityChangeTriggers(ctx)
+		if err := e.SyncEntityChangeTriggers(ctx); err != nil {
+			logger.Warn("failed to sync entity change triggers after saving definition %q: %s", def.Id, err.Error())
+		}
 	}
 	return nil
 }
@@ -342,7 +350,9 @@ func (e *Engine) DeleteDefinition(ctx context.Context, id string) error {
 		return err
 	}
 	if e.isTriggerListenerRunning() {
-		_ = e.SyncEntityChangeTriggers(ctx)
+		if err := e.SyncEntityChangeTriggers(ctx); err != nil {
+			logger.Warn("failed to sync entity change triggers after deleting definition %q: %s", id, err.Error())
+		}
 	}
 	return nil
 }
@@ -697,7 +707,7 @@ func (e *Engine) executeWithState(ctx context.Context, def *model.WorkflowDefini
 	}
 	inst := state.inst
 	graph := compileGraph(def)
-	baseCtx := withTaskDependencies(ctx, e.taskDB, e.taskBus, e.taskCache)
+	baseCtx := withSecretResolver(withTaskDependencies(ctx, e.taskDB, e.taskBus, e.taskCache), e.secretResolver)
 	execCtx := withStepConfig(withGlobalContext(baseCtx, gc), graph.config, nil)
 	state.mu.Lock()
 	inst.Context = gc.Snapshot()

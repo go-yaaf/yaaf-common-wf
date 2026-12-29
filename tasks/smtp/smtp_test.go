@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	smtptask "github.com/go-yaaf/yaaf-common-wf/tasks/smtp"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
@@ -38,7 +39,7 @@ func TestSMTPTaskWorkflowAndStepConfig(t *testing.T) {
 	}
 
 	reg := workflow.NewTaskRegistry()
-	reg.MustRegister(smtptask.TaskName, smtptask.New(mockSender))
+	reg.MustRegister(smtptask.TaskName, smtptask.NewWithOptions(mockSender, smtptask.WithAllowInsecureTLS(true)))
 
 	def, err := workflow.NewBuilder("notify-email", "Email Notification").
 		Config(smtptask.ConfigHost, "smtp.example.com").
@@ -147,7 +148,7 @@ func TestSMTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 		workflow.SetVar(ctx, "smtpPass", "s3cr3t")
 		return input, nil
 	})
-	reg.MustRegister(smtptask.TaskName, smtptask.New(mockSender))
+	reg.MustRegister(smtptask.TaskName, smtptask.NewWithOptions(mockSender, smtptask.WithAllowInsecureTLS(true)))
 
 	def, err := workflow.NewBuilder("typed-smtp", "Typed SMTP").
 		Config("mailHost", "mail.internal.local").
@@ -200,4 +201,93 @@ func TestSMTPTaskTypedConfigWithRuntimePlaceholders(t *testing.T) {
 	assert.Contains(t, capturedMsg, "Content-Type: text/plain\r\n")
 	assert.Contains(t, capturedMsg, "Subject: Order ORD-555 for Alice\r\n")
 	assert.Contains(t, capturedMsg, "\r\n\r\nHello Alice, order ORD-555 is ready.")
+}
+
+func TestSMTPTaskRejectsNULHeaderAndMetadataDial(t *testing.T) {
+	reg := workflow.NewTaskRegistry()
+	reg.MustRegister("smtp.mock", smtptask.New(func(_ context.Context, _ smtptask.Config, _ []byte) error {
+		return nil
+	}))
+	reg.MustRegister(smtptask.TaskName, smtptask.Task)
+	engine := newTestEngine(t, reg)
+
+	// NUL byte in subject must be rejected before sending.
+	nulDef, err := workflow.NewBuilder("smtp-nul", "SMTP NUL Header").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("send", "smtp.mock", workflow.WithSmtpConfig(model.SmtpTaskConfig{
+			Host:    "smtp.example.com",
+			From:    "a@example.com",
+			To:      []string{"b@example.com"},
+			Subject: "hello\x00world",
+		})).
+		AddFinal("end").
+		Chain("start", "send", "end").
+		Build()
+	require.NoError(t, err)
+	_, err = engine.Run(context.Background(), nulDef, json.RawMessage(`{}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CR/LF/NUL")
+
+	// Default SMTP sender must block dialing cloud metadata IP and private/loopback IPs.
+	metaDef, err := workflow.NewBuilder("smtp-meta", "SMTP Metadata Guard").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("send", smtptask.TaskName, workflow.WithSmtpConfig(model.SmtpTaskConfig{
+			Host:    "169.254.169.254",
+			Port:    25,
+			From:    "a@example.com",
+			To:      []string{"b@example.com"},
+			Subject: "probe",
+		})).
+		AddFinal("end").
+		Chain("start", "send", "end").
+		Build()
+	require.NoError(t, err)
+	_, err = engine.Run(context.Background(), metaDef, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, netguard.ErrBlockedRequest)
+
+	privDef, err := workflow.NewBuilder("smtp-priv", "SMTP Private Guard").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("send", smtptask.TaskName, workflow.WithSmtpConfig(model.SmtpTaskConfig{
+			Host:    "10.0.0.5",
+			Port:    25,
+			From:    "a@example.com",
+			To:      []string{"b@example.com"},
+			Subject: "probe",
+		})).
+		AddFinal("end").
+		Chain("start", "send", "end").
+		Build()
+	require.NoError(t, err)
+	_, err = engine.Run(context.Background(), privDef, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, netguard.ErrBlockedRequest)
+
+	// InsecureSkipVerify is rejected by default without explicit opt-in.
+	insecureDef, err := workflow.NewBuilder("smtp-insecure", "SMTP Insecure TLS").
+		AddInitial("start", model.TriggerTypeCodes.MANUAL).
+		AddTask("send", "smtp.mock", workflow.WithSmtpConfig(model.SmtpTaskConfig{
+			Host:               "smtp.example.com",
+			From:               "a@example.com",
+			To:                 []string{"b@example.com"},
+			Subject:            "tls-test",
+			InsecureSkipVerify: true,
+		})).
+		AddFinal("end").
+		Chain("start", "send", "end").
+		Build()
+	require.NoError(t, err)
+	_, err = engine.Run(context.Background(), insecureDef, json.RawMessage(`{}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), smtptask.EnvAllowInsecureTLS)
+
+	// Opting in via env var allows InsecureSkipVerify.
+	t.Setenv(smtptask.EnvAllowInsecureTLS, "true")
+	_, err = engine.Run(context.Background(), insecureDef, json.RawMessage(`{}`))
+	require.NoError(t, err)
+
+	// WithAllowPrivateNetworks(true) still blocks cloud metadata IP.
+	privReg := workflow.NewTaskRegistry()
+	privReg.MustRegister(smtptask.TaskName, smtptask.NewWithOptions(nil, smtptask.WithAllowPrivateNetworks(true)))
+	privEng := newTestEngine(t, privReg)
+	_, err = privEng.Run(context.Background(), metaDef, json.RawMessage(`{}`))
+	require.ErrorIs(t, err, netguard.ErrBlockedRequest)
 }

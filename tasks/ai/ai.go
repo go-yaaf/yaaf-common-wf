@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-yaaf/yaaf-common-wf/model"
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -42,13 +42,14 @@ type Response struct {
 	Usage    any    `json:"usage,omitempty"`
 }
 
-// Task executes AI/LLM prompts using a default http.Client.
+// Task executes AI/LLM prompts using an SSRF-hardened http.Client.
 var Task workflow.TaskFunc = New(nil)
 
 // New creates an AI/LLM TaskFunc backed by the provided *http.Client.
+// If client is nil, an SSRF-hardened client with a 60-second timeout is used.
 func New(client *http.Client) workflow.TaskFunc {
 	if client == nil {
-		client = &http.Client{Timeout: defaultAITimeout}
+		client = netguard.NewSafeClientFromEnv(defaultAITimeout)
 	}
 
 	return func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
@@ -92,7 +93,7 @@ func New(client *http.Client) workflow.TaskFunc {
 		}
 		defer func() { _ = resp.Body.Close() }()
 
-		rawBody, err := io.ReadAll(resp.Body)
+		rawBody, err := netguard.ReadBodyLimited(resp.Body, netguard.DefaultMaxResponseBytes)
 		if err != nil {
 			return nil, fmt.Errorf("ai task: read %s response: %w", provider, err)
 		}
@@ -119,7 +120,7 @@ func New(client *http.Client) workflow.TaskFunc {
 				return nil, fmt.Errorf("ai task: jsonResponse enabled, but model output is not valid JSON: %w", err)
 			}
 			out.Data = parsed
-		} else if json.Valid([]byte(cleaned)) {
+		} else if len(cleaned) > 0 {
 			var parsed any
 			if err := json.Unmarshal([]byte(cleaned), &parsed); err == nil {
 				out.Data = parsed

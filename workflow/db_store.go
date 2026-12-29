@@ -13,33 +13,40 @@ import (
 	"github.com/go-yaaf/yaaf-common-wf/model"
 )
 
-// dbStore implements Store backed by two yaaf-common database.IDatabase handles:
+// DBStore implements Store backed by two yaaf-common database.IDatabase handles:
 // mainDB stores definitions (wf_def) and templates (wf_tmpl), and instanceDB stores
 // workflow instances (wf_inst). When instanceDB is nil it defaults to mainDB.
-type dbStore struct {
+type DBStore struct {
 	mu         sync.RWMutex
 	mainDB     database.IDatabase
 	instanceDB database.IDatabase
 	shardKey   string
 }
 
-var _ Store = (*dbStore)(nil)
+var _ Store = (*DBStore)(nil)
 
-func newDBStore(mainDB, instanceDB database.IDatabase, shardKey string) *dbStore {
+// NewDBStore creates a DBStore backed by mainDB and optional instanceDB (which defaults to mainDB when nil).
+func NewDBStore(mainDB, instanceDB database.IDatabase, shardKey string) (*DBStore, error) {
+	if !isConcreteNonNil(mainDB) {
+		return nil, fmt.Errorf("workflow: main database cannot be nil")
+	}
 	if !isConcreteNonNil(instanceDB) {
 		instanceDB = mainDB
 	}
-	return &dbStore{
+	return &DBStore{
 		mainDB:     mainDB,
 		instanceDB: instanceDB,
 		shardKey:   shardKey,
-	}
+	}, nil
 }
 
 // InitDDL creates workflow tables and indexes via IDatabase.ExecuteDDL.
 // When instanceDB is separate from mainDB, instance DDL runs on instanceDB and
 // definition/template DDL runs on mainDB.
-func (s *dbStore) InitDDL() error {
+func (s *DBStore) InitDDL(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -53,26 +60,26 @@ func (s *dbStore) InitDDL() error {
 			defTable:  {"name", "version"},
 			tmplTable: {"name", "category", "vendor"},
 		}
-		return s.mainDB.ExecuteDDL(ddl)
+		return s.mainDB.ExecuteDDL(ctx, ddl)
 	}
 
 	mainDDL := map[string][]string{
 		defTable:  {"name", "version"},
 		tmplTable: {"name", "category", "vendor"},
 	}
-	if err := s.mainDB.ExecuteDDL(mainDDL); err != nil {
+	if err := s.mainDB.ExecuteDDL(ctx, mainDDL); err != nil {
 		return fmt.Errorf("workflow: init main db ddl: %w", err)
 	}
 	instDDL := map[string][]string{
 		instTable: {"workflowId", "status", "startedOn"},
 	}
-	if err := s.instanceDB.ExecuteDDL(instDDL); err != nil {
+	if err := s.instanceDB.ExecuteDDL(ctx, instDDL); err != nil {
 		return fmt.Errorf("workflow: init instance db ddl: %w", err)
 	}
 	return nil
 }
 
-func (s *dbStore) keys() []string {
+func (s *DBStore) keys() []string {
 	if s.shardKey == "" {
 		return nil
 	}
@@ -80,7 +87,7 @@ func (s *dbStore) keys() []string {
 }
 
 // SaveInstance inserts or updates a model.WorkflowInstance in instanceDB.
-func (s *dbStore) SaveInstance(_ context.Context, inst *model.WorkflowInstance) error {
+func (s *DBStore) SaveInstance(ctx context.Context, inst *model.WorkflowInstance) error {
 	if inst == nil || inst.Id == "" {
 		return fmt.Errorf("workflow: instance id is required")
 	}
@@ -93,18 +100,18 @@ func (s *dbStore) SaveInstance(_ context.Context, inst *model.WorkflowInstance) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.instanceDB.Upsert(cp); err != nil {
+	if _, err := s.instanceDB.Upsert(ctx, cp); err != nil {
 		return fmt.Errorf("workflow: upsert instance %q: %w", inst.Id, err)
 	}
 	return nil
 }
 
 // GetInstance retrieves a model.WorkflowInstance by ID from instanceDB.
-func (s *dbStore) GetInstance(_ context.Context, id string) (*model.WorkflowInstance, error) {
+func (s *DBStore) GetInstance(ctx context.Context, id string) (*model.WorkflowInstance, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	exists, err := s.instanceDB.Exists(model.NewWorkflowInstance, id, s.keys()...)
+	exists, err := s.instanceDB.Exists(ctx, model.NewWorkflowInstance, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: check instance %q: %w", id, err)
 	}
@@ -112,7 +119,7 @@ func (s *dbStore) GetInstance(_ context.Context, id string) (*model.WorkflowInst
 		return nil, fmt.Errorf("%w: %s", ErrInstanceNotFound, id)
 	}
 
-	ent, err := s.instanceDB.Get(model.NewWorkflowInstance, id, s.keys()...)
+	ent, err := s.instanceDB.Get(ctx, model.NewWorkflowInstance, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: get instance %q: %w", id, err)
 	}
@@ -124,7 +131,7 @@ func (s *dbStore) GetInstance(_ context.Context, id string) (*model.WorkflowInst
 }
 
 // ListInstances queries workflow instances from instanceDB matching filter, ordered newest-first.
-func (s *dbStore) ListInstances(_ context.Context, filter model.InstanceFilter) ([]*model.WorkflowInstance, error) {
+func (s *DBStore) ListInstances(ctx context.Context, filter model.InstanceFilter) ([]*model.WorkflowInstance, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -137,7 +144,7 @@ func (s *dbStore) ListInstances(_ context.Context, filter model.InstanceFilter) 
 	}
 	q = q.Sort("startedOn-")
 
-	entities, _, err := q.Find(s.keys()...)
+	entities, _, err := q.Find(ctx, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: list instances: %w", err)
 	}
@@ -172,37 +179,31 @@ func (s *dbStore) ListInstances(_ context.Context, filter model.InstanceFilter) 
 }
 
 // DeleteInstance deletes a model.WorkflowInstance by ID from instanceDB.
-func (s *dbStore) DeleteInstance(_ context.Context, id string) error {
+func (s *DBStore) DeleteInstance(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	exists, err := s.instanceDB.Exists(model.NewWorkflowInstance, id, s.keys()...)
+	exists, err := s.instanceDB.Exists(ctx, model.NewWorkflowInstance, id, s.keys()...)
 	if err != nil {
 		return fmt.Errorf("workflow: check instance %q: %w", id, err)
 	}
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrInstanceNotFound, id)
 	}
-	if err := s.instanceDB.Delete(model.NewWorkflowInstance, id, s.keys()...); err != nil {
+	if err := s.instanceDB.Delete(ctx, model.NewWorkflowInstance, id, s.keys()...); err != nil {
 		return fmt.Errorf("workflow: delete instance %q: %w", id, err)
 	}
 	return nil
 }
 
 // SaveDefinition validates and upserts a model.WorkflowDefinition in mainDB.
-func (s *dbStore) SaveDefinition(_ context.Context, def *model.WorkflowDefinition) error {
+func (s *DBStore) SaveDefinition(ctx context.Context, def *model.WorkflowDefinition) error {
 	if err := ValidateDefinition(def); err != nil {
 		return err
 	}
 	cp := *def
 	cp.Config = append([]entity.Tuple[string, string](nil), def.Config...)
-	if def.Context != nil {
-		cpCtx := make(entity.Json, len(def.Context))
-		for k, v := range def.Context {
-			cpCtx[k] = v
-		}
-		cp.Context = cpCtx
-	}
+	cp.Context = deepCloneJsonMap(def.Context)
 	if cp.CreatedOn == 0 {
 		cp.CreatedOn = entity.Now()
 	}
@@ -211,18 +212,18 @@ func (s *dbStore) SaveDefinition(_ context.Context, def *model.WorkflowDefinitio
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.mainDB.Upsert(&cp); err != nil {
+	if _, err := s.mainDB.Upsert(ctx, &cp); err != nil {
 		return fmt.Errorf("workflow: upsert definition %q: %w", def.Id, err)
 	}
 	return nil
 }
 
 // GetDefinition retrieves a model.WorkflowDefinition by ID from mainDB.
-func (s *dbStore) GetDefinition(_ context.Context, id string) (*model.WorkflowDefinition, error) {
+func (s *DBStore) GetDefinition(ctx context.Context, id string) (*model.WorkflowDefinition, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	exists, err := s.mainDB.Exists(model.NewWorkflowDefinition, id, s.keys()...)
+	exists, err := s.mainDB.Exists(ctx, model.NewWorkflowDefinition, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: check definition %q: %w", id, err)
 	}
@@ -230,7 +231,7 @@ func (s *dbStore) GetDefinition(_ context.Context, id string) (*model.WorkflowDe
 		return nil, fmt.Errorf("%w: %s", ErrDefinitionNotFound, id)
 	}
 
-	ent, err := s.mainDB.Get(model.NewWorkflowDefinition, id, s.keys()...)
+	ent, err := s.mainDB.Get(ctx, model.NewWorkflowDefinition, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: get definition %q: %w", id, err)
 	}
@@ -242,11 +243,11 @@ func (s *dbStore) GetDefinition(_ context.Context, id string) (*model.WorkflowDe
 }
 
 // ListDefinitions returns all stored model.WorkflowDefinition entities from mainDB sorted by ID.
-func (s *dbStore) ListDefinitions(_ context.Context) ([]*model.WorkflowDefinition, error) {
+func (s *DBStore) ListDefinitions(ctx context.Context) ([]*model.WorkflowDefinition, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	entities, _, err := s.mainDB.Query(model.NewWorkflowDefinition).Find(s.keys()...)
+	entities, _, err := s.mainDB.Query(model.NewWorkflowDefinition).Find(ctx, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: list definitions: %w", err)
 	}
@@ -266,25 +267,25 @@ func (s *dbStore) ListDefinitions(_ context.Context) ([]*model.WorkflowDefinitio
 }
 
 // DeleteDefinition deletes a model.WorkflowDefinition by ID from mainDB.
-func (s *dbStore) DeleteDefinition(_ context.Context, id string) error {
+func (s *DBStore) DeleteDefinition(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	exists, err := s.mainDB.Exists(model.NewWorkflowDefinition, id, s.keys()...)
+	exists, err := s.mainDB.Exists(ctx, model.NewWorkflowDefinition, id, s.keys()...)
 	if err != nil {
 		return fmt.Errorf("workflow: check definition %q: %w", id, err)
 	}
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrDefinitionNotFound, id)
 	}
-	if err := s.mainDB.Delete(model.NewWorkflowDefinition, id, s.keys()...); err != nil {
+	if err := s.mainDB.Delete(ctx, model.NewWorkflowDefinition, id, s.keys()...); err != nil {
 		return fmt.Errorf("workflow: delete definition %q: %w", id, err)
 	}
 	return nil
 }
 
 // SaveTemplate validates and upserts a model.WorkflowTemplate in mainDB.
-func (s *dbStore) SaveTemplate(_ context.Context, tmpl *model.WorkflowTemplate) error {
+func (s *DBStore) SaveTemplate(ctx context.Context, tmpl *model.WorkflowTemplate) error {
 	if err := ValidateTemplate(tmpl); err != nil {
 		return err
 	}
@@ -293,13 +294,7 @@ func (s *dbStore) SaveTemplate(_ context.Context, tmpl *model.WorkflowTemplate) 
 		cp.Category = normCat
 	}
 	cp.Config = append([]entity.Tuple[string, string](nil), tmpl.Config...)
-	if tmpl.Context != nil {
-		cpCtx := make(entity.Json, len(tmpl.Context))
-		for k, v := range tmpl.Context {
-			cpCtx[k] = v
-		}
-		cp.Context = cpCtx
-	}
+	cp.Context = deepCloneJsonMap(tmpl.Context)
 	if cp.CreatedOn == 0 {
 		cp.CreatedOn = entity.Now()
 	}
@@ -308,18 +303,18 @@ func (s *dbStore) SaveTemplate(_ context.Context, tmpl *model.WorkflowTemplate) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.mainDB.Upsert(&cp); err != nil {
+	if _, err := s.mainDB.Upsert(ctx, &cp); err != nil {
 		return fmt.Errorf("workflow: upsert template %q: %w", tmpl.Id, err)
 	}
 	return nil
 }
 
 // GetTemplate retrieves a model.WorkflowTemplate by ID from mainDB.
-func (s *dbStore) GetTemplate(_ context.Context, id string) (*model.WorkflowTemplate, error) {
+func (s *DBStore) GetTemplate(ctx context.Context, id string) (*model.WorkflowTemplate, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	exists, err := s.mainDB.Exists(model.NewWorkflowTemplate, id, s.keys()...)
+	exists, err := s.mainDB.Exists(ctx, model.NewWorkflowTemplate, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: check template %q: %w", id, err)
 	}
@@ -327,7 +322,7 @@ func (s *dbStore) GetTemplate(_ context.Context, id string) (*model.WorkflowTemp
 		return nil, fmt.Errorf("%w: %s", ErrTemplateNotFound, id)
 	}
 
-	ent, err := s.mainDB.Get(model.NewWorkflowTemplate, id, s.keys()...)
+	ent, err := s.mainDB.Get(ctx, model.NewWorkflowTemplate, id, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: get template %q: %w", id, err)
 	}
@@ -339,11 +334,11 @@ func (s *dbStore) GetTemplate(_ context.Context, id string) (*model.WorkflowTemp
 }
 
 // ListTemplates queries model.WorkflowTemplate entities from mainDB matching filter criteria, sorted by Name then Id.
-func (s *dbStore) ListTemplates(_ context.Context, filter model.TemplateFilter) ([]*model.WorkflowTemplate, error) {
+func (s *DBStore) ListTemplates(ctx context.Context, filter model.TemplateFilter) ([]*model.WorkflowTemplate, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	entities, _, err := s.mainDB.Query(model.NewWorkflowTemplate).Find(s.keys()...)
+	entities, _, err := s.mainDB.Query(model.NewWorkflowTemplate).Find(ctx, s.keys()...)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: list templates: %w", err)
 	}
@@ -407,18 +402,18 @@ func templateMatchesSearch(tmpl *model.WorkflowTemplate, q string) bool {
 }
 
 // DeleteTemplate deletes a model.WorkflowTemplate by ID from mainDB.
-func (s *dbStore) DeleteTemplate(_ context.Context, id string) error {
+func (s *DBStore) DeleteTemplate(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	exists, err := s.mainDB.Exists(model.NewWorkflowTemplate, id, s.keys()...)
+	exists, err := s.mainDB.Exists(ctx, model.NewWorkflowTemplate, id, s.keys()...)
 	if err != nil {
 		return fmt.Errorf("workflow: check template %q: %w", id, err)
 	}
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrTemplateNotFound, id)
 	}
-	if err := s.mainDB.Delete(model.NewWorkflowTemplate, id, s.keys()...); err != nil {
+	if err := s.mainDB.Delete(ctx, model.NewWorkflowTemplate, id, s.keys()...); err != nil {
 		return fmt.Errorf("workflow: delete template %q: %w", id, err)
 	}
 	return nil

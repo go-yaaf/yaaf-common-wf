@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -94,13 +93,17 @@ func (h *TemplatesEndpoint) image(c *gin.Context) {
 
 func (h *TemplatesEndpoint) create(c *gin.Context) {
 	var tmpl model.WorkflowTemplate
-	if err := json.NewDecoder(c.Request.Body).Decode(&tmpl); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &tmpl); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	created, err := h.service.CreateTemplate(c.Request.Context(), &tmpl)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		status := http.StatusBadRequest
+		if isConflictErr(err) {
+			status = http.StatusConflict
+		}
+		writeError(c, status, err)
 		return
 	}
 	writeJSON(c, http.StatusCreated, yaafrest.NewEntityResponse(created))
@@ -109,8 +112,8 @@ func (h *TemplatesEndpoint) create(c *gin.Context) {
 func (h *TemplatesEndpoint) update(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	var tmpl model.WorkflowTemplate
-	if err := json.NewDecoder(c.Request.Body).Decode(&tmpl); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &tmpl); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	updated, err := h.service.UpdateTemplate(c.Request.Context(), id, &tmpl)

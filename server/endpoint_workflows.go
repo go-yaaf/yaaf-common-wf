@@ -79,13 +79,17 @@ func (h *WorkflowsEndpoint) get(c *gin.Context) {
 
 func (h *WorkflowsEndpoint) create(c *gin.Context) {
 	var def model.WorkflowDefinition
-	if err := json.NewDecoder(c.Request.Body).Decode(&def); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &def); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	created, err := h.service.CreateDefinition(c.Request.Context(), &def)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		status := http.StatusBadRequest
+		if isConflictErr(err) {
+			status = http.StatusConflict
+		}
+		writeError(c, status, err)
 		return
 	}
 	writeJSON(c, http.StatusCreated, yaafrest.NewEntityResponse(created))
@@ -94,8 +98,8 @@ func (h *WorkflowsEndpoint) create(c *gin.Context) {
 func (h *WorkflowsEndpoint) update(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	var def model.WorkflowDefinition
-	if err := json.NewDecoder(c.Request.Body).Decode(&def); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &def); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	updated, err := h.service.UpdateDefinition(c.Request.Context(), id, &def)
@@ -125,8 +129,8 @@ func (h *WorkflowsEndpoint) delete(c *gin.Context) {
 
 func (h *WorkflowsEndpoint) validate(c *gin.Context) {
 	var def model.WorkflowDefinition
-	if err := json.NewDecoder(c.Request.Body).Decode(&def); err != nil {
-		writeError(c, http.StatusBadRequest, err)
+	if err := decodeJSONBody(c, &def); err != nil {
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	if err := h.service.ValidateDefinition(&def); err != nil {
@@ -140,7 +144,7 @@ func (h *WorkflowsEndpoint) run(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	input, err := readRawJSONBody(c)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	inst, err := h.service.RunWorkflow(c.Request.Context(), id, input)
@@ -163,7 +167,7 @@ func (h *WorkflowsEndpoint) start(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	input, err := readRawJSONBody(c)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 	instanceID, err := h.service.StartWorkflow(c.Request.Context(), id, input)
@@ -182,7 +186,7 @@ func (h *WorkflowsEndpoint) debug(c *gin.Context) {
 	id := h.GetPathParamAsString(c, "id", "")
 	raw, err := readRawJSONBody(c)
 	if err != nil {
-		writeError(c, http.StatusBadRequest, err)
+		writeError(c, bodyReadStatus(err), err)
 		return
 	}
 

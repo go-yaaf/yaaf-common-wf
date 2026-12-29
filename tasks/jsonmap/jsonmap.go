@@ -1,6 +1,7 @@
 package jsonmap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,8 @@ const (
 	ConfigIncludeUnmapped = "includeUnmapped" // If true, start from top-level input fields and overlay mapped fields (default: false).
 )
 
+var nullJSON = []byte("null")
+
 // Task transforms and reshapes step JSON input according to the configured mapping rules.
 var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
 	rawMapping, exists := workflow.GetConfig(ctx, ConfigMapping)
@@ -33,8 +36,8 @@ var Task workflow.TaskFunc = func(ctx context.Context, input json.RawMessage) (j
 	}
 
 	var parsedInput any
-	if len(input) > 0 && strings.TrimSpace(string(input)) != "null" {
-		if err := json.Unmarshal(input, &parsedInput); err != nil {
+	if trimmed := bytes.TrimSpace(input); len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
+		if err := json.Unmarshal(trimmed, &parsedInput); err != nil {
 			return nil, fmt.Errorf("jsonmap task: unmarshal input: %w", err)
 		}
 	}
@@ -144,7 +147,8 @@ func lookupMapOrDotPath(m map[string]any, key string) (any, bool) {
 
 func lookupPath(data any, path string) (any, bool) {
 	cur := data
-	for _, part := range strings.Split(path, ".") {
+	for {
+		part, rest, hasDot := strings.Cut(path, ".")
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -154,6 +158,9 @@ func lookupPath(data any, path string) (any, bool) {
 			return nil, false
 		}
 		cur = v
+		if !hasDot {
+			return cur, true
+		}
+		path = rest
 	}
-	return cur, true
 }

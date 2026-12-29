@@ -39,7 +39,10 @@ func WithTriggerShardKey(shardKey string) EngineOption {
 //   - Addressee: unqualified Go struct type name (e.g. "Order")
 //   - SessionId: entity.ID()
 //   - Payload:   the entity itself
-func PublishEntityChange(bus messaging.IMessageBus, action entity.EntityAction, ent entity.Entity) error {
+func PublishEntityChange(ctx context.Context, bus messaging.IMessageBus, action entity.EntityAction, ent entity.Entity) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if bus == nil {
 		return fmt.Errorf("workflow: message bus cannot be nil")
 	}
@@ -63,7 +66,7 @@ func PublishEntityChange(bus messaging.IMessageBus, action entity.EntityAction, 
 		},
 		MsgPayload: ent,
 	}
-	return bus.Publish(&msg)
+	return bus.Publish(ctx, &msg)
 }
 
 func (e *Engine) isTriggerListenerRunning() bool {
@@ -78,18 +81,29 @@ func (e *Engine) StartTriggerListener(ctx context.Context) error {
 	if e.bus == nil || e.definitions == nil {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	e.triggerMu.Lock()
 	defer e.triggerMu.Unlock()
 
+	if e.triggerCtx == nil || e.triggerCtx.Err() != nil {
+		e.triggerCtx, e.triggerCancel = context.WithCancel(ctx)
+	}
 	e.triggerRunning = true
 
 	if _, isInMemory := e.bus.(*messaging.InMemoryMessageBus); !isInMemory {
 		pattern := messaging.EntityMessageTopic + "-*"
 		if _, exists := e.triggerSubIDs[pattern]; !exists {
-			subID, err := e.bus.Subscribe("wf-entity-change-listener", messaging.NewEntityMessage, e.handleEntityChangeMessage, pattern)
+			subID, err := e.bus.Subscribe(e.triggerCtx, "wf-entity-change-listener", messaging.NewEntityMessage, e.handleEntityChangeMessage, pattern)
 			if err != nil {
 				e.triggerRunning = false
+				if e.triggerCancel != nil {
+					e.triggerCancel()
+					e.triggerCancel = nil
+					e.triggerCtx = nil
+				}
 				return fmt.Errorf("workflow: subscribe entity change pattern %q: %w", pattern, err)
 			}
 			e.triggerSubIDs[pattern] = subID
@@ -137,10 +151,16 @@ func (e *Engine) StopTriggerListener() {
 	}
 	e.triggerSubIDs = make(map[string]string)
 	e.triggerRunning = false
+	cancel := e.triggerCancel
+	e.triggerCancel = nil
+	e.triggerCtx = nil
 	e.triggerMu.Unlock()
 
+	if cancel != nil {
+		cancel()
+	}
 	for _, subID := range subs {
-		e.bus.Unsubscribe(subID)
+		e.bus.Unsubscribe(context.Background(), subID)
 	}
 }
 
@@ -148,6 +168,11 @@ func (e *Engine) syncInMemoryEntityTopicsLocked(ctx context.Context) error {
 	defs, err := e.definitions.ListDefinitions(ctx)
 	if err != nil {
 		return fmt.Errorf("workflow: list definitions for trigger sync: %w", err)
+	}
+
+	subCtx := e.triggerCtx
+	if subCtx == nil {
+		subCtx = ctx
 	}
 
 	topics := make(map[string]struct{})
@@ -165,7 +190,7 @@ func (e *Engine) syncInMemoryEntityTopicsLocked(ctx context.Context) error {
 		if _, exists := e.triggerSubIDs[topic]; exists {
 			continue
 		}
-		subID, err := e.bus.Subscribe("wf-entity-change:"+topic, messaging.NewEntityMessage, e.handleEntityChangeMessage, topic)
+		subID, err := e.bus.Subscribe(subCtx, "wf-entity-change:"+topic, messaging.NewEntityMessage, e.handleEntityChangeMessage, topic)
 		if err != nil {
 			return fmt.Errorf("workflow: subscribe entity topic %q: %w", topic, err)
 		}

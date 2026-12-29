@@ -86,7 +86,7 @@ wfStore, err := yaafdb.NewStore(db)
 if err != nil {
     return err
 }
-if err := wfStore.InitDDL(); err != nil { // call once at startup
+if err := wfStore.InitDDL(ctx); err != nil { // call once at startup
     return err
 }
 

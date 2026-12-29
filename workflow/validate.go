@@ -300,7 +300,7 @@ func ValidateTemplateTasks(t *model.WorkflowTemplate, reg *TaskRegistry) error {
 func validateTimeTriggerStep(step model.StepDefinition) error {
 	if tz := configStringValue(step.Config, "timezone"); tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
-			return fmt.Errorf("%w: initial time step %q has invalid timezone %q: %v", ErrInvalidDefinition, step.Id, tz, err)
+			return fmt.Errorf("%w: initial time step %q has invalid timezone %q: %w", ErrInvalidDefinition, step.Id, tz, err)
 		}
 	}
 	mode := strings.ToLower(configStringValue(step.Config, "scheduleMode"))
@@ -308,7 +308,7 @@ func validateTimeTriggerStep(step model.StepDefinition) error {
 	case "", "cron":
 		if cronExpr := configStringValue(step.Config, "cron"); cronExpr != "" {
 			if _, err := ParseCronSchedule(cronExpr); err != nil {
-				return fmt.Errorf("%w: initial time step %q has invalid cron expression %q: %v", ErrInvalidDefinition, step.Id, cronExpr, err)
+				return fmt.Errorf("%w: initial time step %q has invalid cron expression %q: %w", ErrInvalidDefinition, step.Id, cronExpr, err)
 			}
 		}
 	case "interval":

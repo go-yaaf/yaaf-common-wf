@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-yaaf/yaaf-common/entity"
 
+	"github.com/go-yaaf/yaaf-common-wf/tasks/netguard"
 	"github.com/go-yaaf/yaaf-common-wf/workflow"
 )
 
@@ -56,6 +56,8 @@ type Response struct {
 	Response   string `json:"response,omitempty"`
 }
 
+var nullJSON = []byte("null")
+
 // Default task functions backed by a standard http.Client.
 var (
 	WebhookTask workflow.TaskFunc = NewWebhook(nil)
@@ -75,8 +77,8 @@ func NewWebhook(client *http.Client) workflow.TaskFunc {
 			if err != nil {
 				return nil, fmt.Errorf("notify.webhook: marshal payload: %w", err)
 			}
-		} else if len(input) > 0 && string(bytes.TrimSpace(input)) != "null" {
-			body = input
+		} else if trimmed := bytes.TrimSpace(input); len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
+			body = trimmed
 		} else {
 			body = []byte(`{}`)
 		}
@@ -172,7 +174,7 @@ func resolveClient(client *http.Client) *http.Client {
 	if client != nil {
 		return client
 	}
-	return &http.Client{Timeout: defaultNotifyTimeout}
+	return netguard.NewSafeClientFromEnv(defaultNotifyTimeout)
 }
 
 func resolveMessage(ctx context.Context, input json.RawMessage) string {
@@ -183,7 +185,7 @@ func resolveMessage(ctx context.Context, input json.RawMessage) string {
 		return workflow.ResolvePlaceholders(ctx, input, t)
 	}
 	trimmed := bytes.TrimSpace(input)
-	if len(trimmed) > 0 && string(trimmed) != "null" {
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, nullJSON) {
 		return string(trimmed)
 	}
 	return ""
@@ -226,7 +228,10 @@ func sendJSONNotification(ctx context.Context, client *http.Client, provider str
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBytes, _ := io.ReadAll(resp.Body)
+	respBytes, err := netguard.ReadBodyLimited(resp.Body, netguard.DefaultMaxResponseBytes)
+	if err != nil {
+		return nil, fmt.Errorf("notify.%s: read response body: %w", provider, err)
+	}
 	respText := strings.TrimSpace(string(respBytes))
 
 	// failOnErrorStatus defaults to true for notifications.
@@ -252,9 +257,10 @@ func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string
 	if !exists || raw == nil {
 		return nil, nil
 	}
-	out := make(map[string]string)
+	var out map[string]string
 	switch h := raw.(type) {
 	case map[string]string:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
 			if rk != "" {
@@ -262,6 +268,7 @@ func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string
 			}
 		}
 	case entity.Json:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
 			if rk != "" {
@@ -269,6 +276,7 @@ func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string
 			}
 		}
 	case map[string]any:
+		out = make(map[string]string, len(h))
 		for k, v := range h {
 			rk := strings.TrimSpace(workflow.ResolvePlaceholders(ctx, input, k))
 			if rk != "" {
@@ -276,6 +284,7 @@ func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string
 			}
 		}
 	case []string:
+		out = make(map[string]string, len(h))
 		for _, line := range h {
 			k, v, ok := strings.Cut(line, ":")
 			if !ok {
@@ -287,6 +296,7 @@ func parseHeaders(ctx context.Context, input json.RawMessage) (map[string]string
 			}
 		}
 	case []any:
+		out = make(map[string]string, len(h))
 		for _, item := range h {
 			line := fmt.Sprint(item)
 			k, v, ok := strings.Cut(line, ":")
